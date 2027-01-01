@@ -11,6 +11,17 @@ One app for Android and Windows. No account needed.
 
 </div>
 
+<p align="center">
+  <img src="assets/screens/library.webp" alt="Library on the phone: one folder for each source, with its newest files looking out" width="23%">
+  <img src="assets/screens/file.webp" alt="A saved video with its name, folder, theme and summary" width="23%">
+  <img src="assets/screens/notes.webp" alt="AI Notes: prompts from saved videos, each with a link back to its moment" width="23%">
+  <img src="assets/screens/chat.webp" alt="Chat: a question in plain words, answered with the steps and the video they come from" width="23%">
+</p>
+<p align="center">
+  <img src="assets/screens/laptop.webp" alt="The same library in the Windows app" width="94%">
+</p>
+<p align="center"><sub>Shown with sample files. Pictures from <a href="https://unsplash.com">Unsplash</a>, through <a href="https://picsum.photos">Lorem Picsum</a>.</sub></p>
+
 ## What it does
 
 - **Share or paste.** On Android, share a link or any file from any app and choose Ryuu Vault. It works in the background and never interrupts what you are doing.
