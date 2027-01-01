@@ -58,6 +58,10 @@ export type Item = {
   judged?: string
   /** True once Gemini has looked for AI skills in it; files saved before that existed are looked through later. */
   skilled?: boolean
+  /** How carefully it was read: see READING. Missing for files read before that was counted. */
+  read?: number
+  /** The user wants it read again, with what they said is wrong; empty when they gave no reason. */
+  again?: string
   /** How often Gemini's limit stopped this file; the others then go first. */
   tries?: number
   choices?: SongChoice[]

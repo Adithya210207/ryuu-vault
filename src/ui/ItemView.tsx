@@ -3,7 +3,7 @@ import { isSong } from '../lib/albums'
 import { db } from '../lib/db'
 import { native, writeClipboard } from '../lib/native'
 import { SONGS } from '../lib/sources'
-import { addTag, allFolders, chooseSong, dropTag, moveIn, remove, rename, retry, say, setFolder, setPrivate, setTheme, sortAll, stop, themesFor, unlock, useEverything } from '../lib/store'
+import { addTag, allFolders, chooseSong, dropTag, moveIn, readAgain, remove, rename, retry, say, setFolder, setPrivate, setTheme, sortAll, stop, themesFor, unlock, useEverything } from '../lib/store'
 import { isLinked, LINKED, onThePhone, PHONE, type Item, type SavedFile, type Texts } from '../lib/types'
 import { InAlbums } from './Albums'
 import { Confirm, Empty, folderHash, go, length, size, Star, status, Top, usePicture } from './bits'
@@ -90,6 +90,18 @@ function Words({ item }: { item: Item }) {
   return <>{said ? part('Transcript', said) : texts && heard && <p className="hint">No transcript: Gemini heard nobody speaking in this file.</p>}{shown && part('Text in the picture', shown)}</>
 }
 
+/** For a description that is wrong. The reason is optional, but tells Gemini where to look. */
+function Again({ item }: { item: Item }) {
+  const [wrong, setWrong] = useState<string>()
+  if (wrong === undefined) return <button className="pill" onClick={() => setWrong('')}><Icon name="refresh" />Wrong? Read it again</button>
+  return (
+    <form className="again" onSubmit={(e) => { e.preventDefault(); act(readAgain(item.id, wrong)); setWrong(undefined) }}>
+      <input className="field" value={wrong} onChange={(e) => setWrong(e.target.value)} maxLength={500} placeholder="What is wrong? (optional)" aria-label="What is wrong?" autoFocus />
+      <div className="row"><button className="pill solid">Read again</button><button type="button" className="pill" onClick={() => setWrong(undefined)}>Cancel</button></div>
+    </form>
+  )
+}
+
 export function ItemView({ id, at }: { id: string; at?: number }) {
   const { items, folders, progress, link } = useEverything()
   const [asking, setAsking] = useState(false)
@@ -122,6 +134,7 @@ export function ItemView({ id, at }: { id: string; at?: number }) {
           </div>}
           {item.status === 'choose' && <ul className="choices">{item.choices?.map((c) => <li key={c.url}><button onClick={() => void chooseSong(id, c)}><b>{c.title}</b><small>{c.channel} · {length(c.seconds)}</small></button></li>)}</ul>}
           {item.summary && <p className="summary">{item.summary}</p>}
+          {has && !away && !item.private && !isSong(item) && item.status === 'ready' && item.again === undefined && <Again item={item} />}
           {away && item.tags.length > 0 && <div className="tags">{item.tags.map((t) => <span key={t} className="tag">{t}</span>)}</div>}
           {has && !away && <>
             <label className="setting"><span>Folder</span><select value={item.folder} onChange={(e) => act(Promise.resolve(setFolder(id, e.target.value)))}>{allFolders({ items, folders }).map((f) => <option key={f}>{f}</option>)}</select></label>

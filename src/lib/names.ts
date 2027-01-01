@@ -57,6 +57,9 @@ export function usefulName(...texts: (string | undefined)[]): string | undefined
   return undefined
 }
 
+/** True for a title that is the start of a caption line too long for a name, so it breaks off halfway. */
+export const brokenOff = (title: string, caption: string) => !!title && caption.split(/\r?\n/).some((line) => { const whole = tidy(line); return whole.length > title.length && whole.length > LONGEST && whole.startsWith(title) })
+
 /** Library path for a file: source folder, theme, name. Never one that is already taken. */
 export function placeFor(folder: string, theme: string, name: string, ext: string, taken: (path: string) => boolean, part?: number): string {
   const base = `${safeName(folder)}/${safeName(theme)}/${name}`

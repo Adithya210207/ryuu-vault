@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 import { db } from './db'
 import { explain, fetchList, fetchMedia, fetchSong, findSong, look, type Preview, type SongList } from './engine'
 import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, readFile, rehome, skillsIn, STAY, transcribe, type Input, type Reading } from './gemini'
-import { placeFor, safeName, usefulName } from './names'
+import { brokenOff, placeFor, safeName, usefulName } from './names'
 import { inBackground, native, onPhone, type Ask, type Loose, type Shared } from './native'
 import { FILES, findLinks, isSound, MAIN_FOLDERS, OLD_FOLDERS, SONGS, readLink, type Link } from './sources'
 import { FAVOURITES, FIRST_SONG_THEMES, FIRST_THEMES, isLinked, UNSORTED, type Check, type Item, type Kind, type Moved, type SavedFile, type SongChoice, type Texts, type Want } from './types'
@@ -368,6 +368,15 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
 /** Asked right before anything is sent, because the user may have made the file private during a wait. */
 function mayRead(id: string) { const item = itemOf(id); if (!item || item.private) throw new Error('withdrawn') }
 
+/** Raised when files are looked at more closely than before, so that older ones can be read again. */
+const READING = 2
+/** When to take a picture of a video. Text in a reel is often there for only a second or two, and a link at the very end. */
+export function moments(seconds: number): number[] {
+  const count = Math.max(3, Math.min(seconds <= 180 ? 40 : 24, Math.round(seconds / 1.5)))
+  const at = Array.from({ length: count }, (_, i) => ((i + 0.5) * Math.max(seconds, 1)) / count)
+  return [...at, Math.max(seconds - 0.2, 0)].map((s) => Math.round(s * 10) / 10)
+}
+
 async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speech?: string }> {
   const input: Input[] = []
   const [file] = item.files
@@ -378,24 +387,22 @@ async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speec
   const media = item.files.find((f) => /^(video|audio)\//.test(f.mime))
   if (media) {
     const { seconds } = await native.length({ path: media.path })
-    if (seconds > STRETCH) {
-      // Kept after every stretch, so a limit halfway does not mean starting again.
-      const parts = texts.parts ?? []
-      for (let from = parts.length * STRETCH; from < Math.min(seconds, LONGEST); from += STRETCH) {
-        const { data } = await native.sound({ path: media.path, from, seconds: STRETCH })
-        parts.push(data && await patiently(() => { mayRead(item.id); return transcribe(data) }))
-        await db.put('texts', item.id, { ...texts, parts } satisfies Texts)
-      }
-      speech = parts.filter(Boolean).join('\n')
-    } else {
+    // The sound goes alone first: next to a caption or pictures, Gemini copies those instead of listening.
+    // Kept after every stretch, so a limit halfway does not mean starting again.
+    const parts = texts.parts ?? []
+    for (let from = parts.length * STRETCH; from < Math.min(Math.max(seconds, 1), LONGEST); from += STRETCH) {
+      const { data } = await native.sound({ path: media.path, from, seconds: STRETCH })
+      parts.push(data && await patiently(() => { mayRead(item.id); return transcribe(data) }))
+      await db.put('texts', item.id, { ...texts, parts } satisfies Texts)
+    }
+    speech = parts.filter(Boolean).join('\n')
+    if (seconds <= STRETCH) {
+      // Once more with the rest, for the moment something is said and for music.
       const { data } = await native.sound({ path: media.path, from: 0, seconds: STRETCH })
       if (data) input.push({ type: 'audio', data, mime_type: 'audio/mp3' })
     }
     if (media.mime.startsWith('video/')) {
-      // Reels change picture quickly, so short videos are looked at more closely.
-      const count = Math.max(3, Math.min(16, Math.round(seconds / 4)))
-      const at = Array.from({ length: count }, (_, i) => Math.round(((i + 0.5) * Math.max(seconds, 1) / count) * 10) / 10)
-      const { frames } = await native.frames({ path: media.path, at, width: 768 })
+      const { frames } = await native.frames({ path: media.path, at: moments(seconds), width: 768 })
       for (const f of frames) input.push({ type: 'text', text: `Picture at ${f.at} seconds:` }, { type: 'image', data: f.data, mime_type: 'image/jpeg' })
     }
   }
@@ -410,27 +417,32 @@ async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speec
 }
 
 /** Only a whole web address is worth keeping. */
-const goodLink = (link?: string) => { try { const url = new URL(link!.trim()); return url.protocol === 'https:' && url.hostname.includes('.') ? url.href : undefined } catch { return undefined } }
+/** An address is often shown without its https://. */
+const goodLink = (link?: string) => { try { const url = new URL(link!.trim().replace(/^(http:\/\/|(?!https:\/\/))/i, 'https://')); return url.protocol === 'https:' && url.hostname.includes('.') ? url.href : undefined } catch { return undefined } }
 
-async function sortItem(item: Item) {
-  await change(item.id, { status: 'sorting' })
+/** `again` is for a file that was read before: it stays as it is until the new reading is there. */
+async function sortItem(item: Item, again = false) {
+  if (!again) await change(item.id, { status: 'sorting' })
   const texts = (await db.get<Texts>('texts', item.id)) ?? { id: item.id, caption: '', transcript: '', onScreen: '' }
   const { input, speech } = await gather(item, texts)
   const about = [`Saved from: ${item.folder}`, item.creator && `Account: ${item.creator}`, item.seconds && `Length: ${item.seconds} seconds`, `File name or caption: ${texts.caption || '(none)'}`,
-    (speech ?? texts.transcript) && `Its text or speech, already written down (return an empty transcript):\n${speech ?? texts.transcript}`].filter(Boolean).join('\n')
+    item.again && `The owner read your earlier description of this file and says what is wrong with it: ${item.again}`,
+    (speech ?? texts.transcript) && `Its text or speech, already written down word for word:\n${speech ?? texts.transcript}`].filter(Boolean).join('\n')
   let judged = ''
   const got: Reading = await patiently(() => { mayRead(item.id); judged = themesNow(); return readFile(state.themes, item.placed ? [] : state.folders, about, input) })
   mayRead(item.id)
   const now = itemOf(item.id)!
-  await db.put('texts', item.id, { ...texts, parts: undefined, transcript: speech ?? (texts.transcript || got.transcript), onScreen: got.onScreen } satisfies Texts)
+  await db.put('texts', item.id, { ...texts, parts: undefined, transcript: speech ?? texts.transcript, onScreen: got.onScreen } satisfies Texts)
   const listed = state.themes.find((t) => same(t, got.theme)) ?? 'Other'
   // A theme the user picked while Gemini was reading wins.
-  const theme = now.theme === UNSORTED ? listed : now.theme
+  const theme = now.theme === UNSORTED || (now.again !== undefined && !now.placed && listed !== 'Other') ? listed : now.theme
   const wish = safeName(got.newTheme ?? '', 40)
-  const title = now.named ? now.title : usefulName(now.title === 'New file' ? undefined : now.title, texts.caption) ?? (safeName(got.title) || now.title)
+  const title = now.named ? now.title : brokenOff(now.title, texts.caption) ? safeName(got.title) || now.title : usefulName(now.title === 'New file' ? undefined : now.title, texts.caption) ?? (safeName(got.title) || now.title)
   const folder = now.placed || !got.folder || got.folder === STAY ? undefined : state.folders.find((f) => same(f, got.folder!))
   await arrange(item.id, theme, title, {
-    ...(folder ? { folder } : {}), status: 'ready', problem: undefined, tries: undefined, judged, summary: got.summary.trim(), tags: [...new Set(got.tags.map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 10),
+    ...(folder ? { folder } : {}), status: 'ready', problem: undefined, tries: undefined, again: undefined, read: READING, judged, summary: got.summary.trim(),
+    // The user may have added tags of their own, so those from before stay.
+    tags: [...new Set([...got.tags.map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 10), ...(again ? now.tags : [])])],
     skilled: true, notes: got.notes.map(({ seconds, use, link, ...n }) => ({ ...n, at: seconds, ...(n.kind === 'skill' ? { use: use?.trim() || undefined, link: goodLink(link) } : {}) })),
     suggested: listed === 'Other' && wish && !state.themes.some((t) => same(t, wish)) ? wish : undefined,
   })
@@ -586,7 +598,24 @@ async function findHomes() {
 
 /** Files about AI that were read before Gemini was asked for skills. */
 const unskilled = () => state.items.filter((i) => i.status === 'ready' && !i.skilled && !i.private && i.files.length && !isSong(i) && (i.notes.length > 0 || i.theme === 'AI & Tech'))
-const unfinished = () => homeless().length + unskilled().length
+/** Files the user wants read again, and recordings from when the caption could end up as the transcript and fewer pictures were looked at. */
+const misread = () => state.items.filter((i) => i.status === 'ready' && !i.private && i.files.length && !isSong(i) && (i.again !== undefined || (i.read !== READING && /^(video|audio)$/.test(i.kind) && (i.seconds ?? 0) <= STRETCH)))
+const unfinished = () => homeless().length + unskilled().length + misread().length
+async function readOld() {
+  for (let all = misread(); all.length; all = misread()) {
+    const item = all.find((i) => i.again !== undefined) ?? all[0]
+    try { await sortItem(item, true) } catch (e) {
+      if (e instanceof GeminiProblem && e.reason !== 'refused') throw e
+      await change(item.id, { read: READING, again: undefined })
+      if (item.again !== undefined) say('This file could not be read again. Nothing was changed.')
+    }
+  }
+}
+/** The user saw that a file was described wrongly. `wrong` is what they say about it, if anything. */
+export async function readAgain(id: string, wrong = '') {
+  await change(id, { again: wrong.trim().slice(0, 500) })
+  void sortAll(true)
+}
 /** Goes by the speech and text that were written down then, so no file is sent again. */
 async function findSkills() {
   for (let part = unskilled().slice(0, 8); part.length; part = unskilled().slice(0, 8)) {
@@ -623,7 +652,7 @@ export async function runChecks() {
       await keepChecks(checks.slice(1))
     }
     await findHomes()
-    await findSkills()
+    do { await readOld(); await findSkills() } while (misread().length)
   } catch (e) {
     if (!(e instanceof GeminiProblem) || e.reason === 'refused') await keepChecks(checks.slice(1))
     else {

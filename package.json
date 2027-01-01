@@ -1,7 +1,7 @@
 {
   "name": "ryuu-downloader",
   "productName": "Ryuu Downloader & Organizer",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "description": "Save files from links and keep them neatly organised",
   "author": "Ryuu",

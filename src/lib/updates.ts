@@ -5,6 +5,8 @@ import { replaceEngine } from './engine'
 import { native, onPhone } from './native'
 
 const RELEASES = 'https://api.github.com/repos/Adithya210207/ryuu-vault/releases/latest'
+/** The same facts about the newest version, kept in the project itself. GitHub answers only 60 questions an hour per connection, but this file always. */
+const COPY = 'https://raw.githubusercontent.com/Adithya210207/ryuu-vault/main/latest.json'
 const DAY = 24 * 60 * 60 * 1000
 
 type Asset = { name: string; browser_download_url: string; digest?: string | null }
@@ -33,12 +35,16 @@ export function readRelease(release: { tag_name: string; body?: string | null; a
 export async function checkForUpdate() {
   set({ working: 'check', checked: undefined })
   try {
-    const res = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json' } })
+    let res = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json' } })
     if (res.status === 404) { set({ checked: 'No versions have been published yet.' }); return }
-    if (!res.ok) throw new Error()
+    if (!res.ok) {
+      const back = Number(res.headers.get('x-ratelimit-reset')) * 1000
+      res = await fetch(COPY, { cache: 'no-store' }).catch(() => res)
+      if (!res.ok) { set({ checked: back > Date.now() ? `GitHub allows only a few checks an hour on one connection. Try again after ${new Date(back).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, or use mobile data.` : 'GitHub is not answering right now. Try again later.' }); return }
+    }
     const update = readRelease(await res.json(), state.version, onPhone ? 'apk' : state.portable ? 'portable' : 'setup')
     set({ update, checked: update ? undefined : 'You have the newest version.' })
-  } catch { set({ checked: 'Could not reach GitHub. Try again later.' }) } finally { set({ working: undefined }) }
+  } catch { set({ checked: 'No connection to GitHub. Check your internet and try again.' }) } finally { set({ working: undefined }) }
 }
 
 export async function installUpdate() {

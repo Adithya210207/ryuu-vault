@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { checkKey, CHOICES, standing, watchUsage, type Standing } from '../lib/gemini'
+import { checkKey, CHOICES, nameLimit, standing, watchUsage, type Standing } from '../lib/gemini'
 import { native, onPhone } from '../lib/native'
 import { SONGS } from '../lib/sources'
 import { restore } from '../lib/phone'
@@ -9,6 +9,18 @@ import { clock, Confirm, count, Moves, Top } from './bits'
 import { DoorSettings } from './Door'
 import { Icon } from './Icon'
 import { LaptopLink, PhoneLink } from './Link'
+
+/** Google has no way for an app to ask for the limit, so the user can copy it from Google's page. */
+function Name({ of, limit }: { of: Standing; limit?: number }) {
+  const [text, setText] = useState<string>()
+  if (text === undefined) return <button className="link" onClick={() => setText(limit ? String(limit) : '')}>{limit ? 'Change' : 'Enter my limit'}</button>
+  const n = Number(text)
+  return (
+    <form className="name-limit" onSubmit={(e) => { e.preventDefault(); void nameLimit(of.id, n); setText(undefined) }}>
+      <input className="field" inputMode="numeric" value={text} onChange={(e) => setText(e.target.value.replace(/\D/g, '').slice(0, 7))} placeholder="Per day" aria-label={`Requests per day for ${of.name}`} autoFocus /><button className="pill solid" disabled={!n}>Save</button>
+    </form>
+  )
+}
 
 /** What is left today. Google only names the limit when it is reached, so before that there is only a count. */
 function Left() {
@@ -23,11 +35,11 @@ function Left() {
   }, [model, refresh])
   /** Large: the share that is left. Below it: the count it comes from. A percentage is only shown for a limit Google has named. */
   const big = (s: Standing) => (s.left === undefined ? (s.used ? `${s.used} used` : 'Not used yet') : `${s.left && s.limit ? Math.max(1, Math.floor((100 * s.left) / s.limit)) : 0}% left`)
-  const below = (s: Standing) => (s.left === undefined ? 'Limit not known yet' : `${s.limit === undefined ? 'Used up' : `${s.left} of ${s.limit}`}${s.back ? `, back after ${clock(s.back)}` : ''}`)
+  const below = (s: Standing) => (s.left === undefined ? '' : `${s.limit === undefined ? 'Used up' : `${s.left} of ${s.limit}`}${s.back ? `, back after ${clock(s.back)}` : ''}`)
   return (
     <div className="left"><b>Limit today</b>
-      <dl>{all.map((s) => <div key={s.id}><dt>{s.name}</dt><dd><b>{big(s)}</b><small>{below(s)}</small></dd></div>)}</dl>
-      <small>{all.some((s) => s.limit === undefined) && 'The percentage shows once Google has named your limit, which it does the first time it runs out. '}One file usually takes one. Your phone and laptop share the limit, but each counts only its own. <a className="link" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">See the exact number at Google</a></small>
+      <dl>{all.map((s) => <div key={s.id}><dt>{s.name}</dt><dd><b>{big(s)}</b><small>{below(s)} <Name of={s} limit={s.limit} /></small></dd></div>)}</dl>
+      <small>{all.some((s) => s.limit === undefined) && <>Google does not tell apps your limit. To see how much is left, <a className="link" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">open your limits at Google</a>, look for RPD (requests per day) next to the model, and enter that number here. </>}A video or recording usually takes two, any other file one. Your phone and laptop share the limit, but each counts only its own.</small>
     </div>
   )
 }

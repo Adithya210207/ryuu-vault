@@ -32,7 +32,8 @@ vi.mock('../src/lib/native', () => ({
 
 const store = await import('../src/lib/store')
 const chat = await import('../src/lib/chat')
-const { standing } = await import('../src/lib/gemini')
+const { nameLimit, standing } = await import('../src/lib/gemini')
+const { db } = await import('../src/lib/db')
 const { UNSORTED } = await import('../src/lib/types')
 const until = (test: () => boolean) => vi.waitFor(() => { if (!test()) throw new Error('not yet') }, { timeout: 4000, interval: 5 })
 const own = (name: string, hash: string, mime = 'video/mp4') => [{ temp: `t${phone.next++}`, name, mime, size: 1, hash }]
@@ -104,11 +105,88 @@ describe('when Gemini cannot be used', () => {
   })
 })
 
+describe('reading a reel', () => {
+  const caption = 'Nobody likes learning words from a list. This one lets you grow a whole garden of them. 🌱\n\nWord Garden is a free, open source project.'
+  const heard = { transcript: 'Nobody likes learning words from a list. So this turns the list into a garden.' }
+  const read = { title: 'Word-Garden turns lists into plants', summary: 'Word-Garden adds word games to a coding assistant.', theme: 'Education', tags: ['words'], onScreen: 'github.com/example/Word-Garden', notes: [{ kind: 'skill', text: 'Word-Garden', use: 'Makes word games.', link: 'github.com/example/Word-Garden', unsure: false }] }
+  const saved = async () => { phone.info.description = caption; phone.answers.push(heard, read); await store.save('https://www.instagram.com/reel/GGG/'); await until(() => store.getState().items[0]?.status === 'ready'); return store.getState().items[0].id }
+  it('writes the transcript from the sound alone, never from the caption', async () => {
+    const id = await saved()
+    expect(phone.sent).toHaveLength(2)
+    expect(JSON.parse(phone.sent[0]).input.map((i: { type: string }) => i.type)).toEqual(['audio'])
+    expect(phone.sent[0]).not.toContain('open source')
+    expect(phone.sent[1]).toContain('open source')
+    expect(phone.sent[1]).toContain('So this turns the list')
+    expect(await db.get('texts', id)).toMatchObject({ transcript: heard.transcript })
+  })
+  it('keeps the skill with its link, and no title that breaks off', async () => {
+    await saved()
+    expect(store.getState().items[0]).toMatchObject({ title: 'Word-Garden turns lists into plants', notes: [{ kind: 'skill', link: 'https://github.com/example/Word-Garden' }] })
+  })
+  it('does not listen twice when the limit comes in between', async () => {
+    phone.info.description = caption
+    Object.assign(phone, { left: 1, said: 'GenerateRequestsPerDay' })
+    phone.answers.push(heard, read)
+    await store.save('https://www.instagram.com/reel/HHH/')
+    await until(() => !!store.getState().refresh)
+    phone.left = Infinity; phone.sent.length = 0
+    await store.sortAll(true)
+    expect(phone.sent).toHaveLength(1)
+    expect(await db.get('texts', store.getState().items[0].id)).toMatchObject({ transcript: heard.transcript })
+  })
+  it('looks closely enough for text that is there for two seconds, and at the very end', () => {
+    for (const seconds of [3, 20, 42, 60]) {
+      const at = store.moments(seconds)
+      expect(Math.max(...at.slice(1).map((t, i) => t - at[i]), at[0])).toBeLessThanOrEqual(1.61)
+      expect(at.at(-1)).toBeGreaterThanOrEqual(seconds - 0.3)
+    }
+    expect(store.moments(1400).length).toBeLessThanOrEqual(25)
+  })
+  it('reads a file again when the user says it is wrong, and keeps what they did themselves', async () => {
+    const id = await saved()
+    await store.addTag(id, 'mine')
+    await store.setTheme(id, 'Travel')
+    phone.sent.length = 0
+    phone.answers.push({ transcript: 'Word for word.' }, { ...read, summary: 'Better.', tags: ['new'] })
+    await store.readAgain(id, 'This is about a skill')
+    expect(store.itemOf(id)?.status).toBe('ready')
+    await until(() => store.itemOf(id)?.again === undefined)
+    expect(phone.sent[1]).toContain('This is about a skill')
+    expect(store.itemOf(id)).toMatchObject({ summary: 'Better.', theme: 'Travel' })
+    expect(store.itemOf(id)?.tags).toEqual(expect.arrayContaining(['new', 'mine']))
+    expect(await db.get('texts', id)).toMatchObject({ transcript: 'Word for word.' })
+  })
+  it('reads files from before again, once, and changes nothing when that fails', async () => {
+    const id = await saved()
+    const old = async () => { store.itemOf(id)!.read = undefined; phone.sent.length = 0 }
+    await old()
+    phone.status = 400
+    await store.sortAll(true)
+    expect(store.itemOf(id)).toMatchObject({ status: 'ready', summary: read.summary })
+    phone.status = 200; phone.sent.length = 0
+    await store.sortAll(true)
+    expect(phone.sent).toHaveLength(0)
+    await old()
+    phone.answers.push(heard, { ...read, summary: 'Read again.' })
+    await store.sortAll(true)
+    await store.sortAll(true)
+    expect(phone.sent).toHaveLength(2)
+    expect(store.itemOf(id)).toMatchObject({ summary: 'Read again.', theme: 'Education' })
+  })
+})
+
 describe('when the Gemini limit is reached', () => {
+  it('shows what is left as soon as the user has entered the limit from Google', async () => {
+    await nameLimit('gemini-helium', 500)
+    await store.addOwn(own('Count me.mp4', 'n1'))
+    await settled()
+    expect((await standing())[0]).toMatchObject({ limit: 500, used: 2, left: 498 })
+    await store.saveKey('k')
+  })
   const DAY = '{"error":{"message":"Quota exceeded for quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 12s."}}'
   const states = () => store.getState().items.map((i) => i.status).sort()
   it('keeps every file in line, asks nothing meanwhile, and goes on when the limit is back', async () => {
-    Object.assign(phone, { left: 1, said: DAY })
+    Object.assign(phone, { left: 2, said: DAY })
     for (const n of [1, 2, 3]) await store.addOwn(own(`Recipe number ${n}.mp4`, `q${n}`))
     await until(() => !!store.getState().refresh && phone.wake > Date.now() + 60_000)
     expect(states()).toEqual(['ready', 'unsorted', 'unsorted'])
@@ -128,7 +206,7 @@ describe('when the Gemini limit is reached', () => {
     expect(await helium()).toMatchObject({ name: 'Gemini Helium', used: 0, left: undefined })
     await store.addOwn(own('Count one.mp4', 'u1'))
     await settled()
-    expect(await helium()).toMatchObject({ used: 1, left: undefined })
+    expect(await helium()).toMatchObject({ used: 2, left: undefined })
     Object.assign(phone, { left: 0, said: JSON.stringify({ error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }] }] } }) })
     await store.addOwn(own('Count two.mp4', 'u2'))
     await until(() => !!store.getState().refresh)
@@ -136,7 +214,7 @@ describe('when the Gemini limit is reached', () => {
     // The next day starts again, with the limit still known.
     phone.left = Infinity
     const clock = vi.spyOn(Date, 'now').mockReturnValue(store.getState().refresh! + 1000)
-    try { await store.sortAll(); expect(await helium()).toMatchObject({ used: 1, limit: 20, left: 19 }) } finally { clock.mockRestore() }
+    try { await store.sortAll(); expect(await helium()).toMatchObject({ used: 2, limit: 20, left: 18 }) } finally { clock.mockRestore() }
   })
   it('waits out a limit of a few moments without giving up', async () => {
     Object.assign(phone, { left: 0, said: 'Please retry in 0.05s.' })
@@ -155,13 +233,13 @@ describe('when the Gemini limit is reached', () => {
     phone.left = Infinity
     await store.setModel('gemini-4-hydrogen')
     await until(() => store.getState().items[0].status === 'ready')
-    expect(used()).toEqual(['gemini-4-hydrogen'])
+    expect(new Set(used())).toEqual(new Set(['gemini-4-hydrogen']))
     expect(store.getState().refresh).toBeUndefined()
     phone.sent.length = 0
     phone.left = 0
     await store.addOwn(own('Another one.mp4', 'q7'))
     await until(() => !!store.getState().refresh)
-    expect(used()).toEqual(['gemini-4-hydrogen'])
+    expect(new Set(used())).toEqual(new Set(['gemini-4-hydrogen']))
     phone.left = Infinity
     await store.setModel('')
   })

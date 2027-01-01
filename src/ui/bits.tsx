@@ -79,7 +79,7 @@ export function status(item: Item, percent?: number): string | undefined {
     case 'unsorted': return item.private ? 'Private: choose a theme yourself' : item.problem ?? 'Waiting to be sorted'
     case 'choose': return 'Choose the right song'
     case 'failed': return item.problem
-    default: return undefined
+    default: return item.again === undefined ? undefined : 'To be read again'
   }
 }
 

@@ -185,3 +185,8 @@ main.is-chat { padding: 0; height: calc(100dvh - var(--tabs)); grid-template-row
 .skill { display: grid; gap: 6px; } .skill-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .skill-name b { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; } .gh { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 99px; background: var(--haze); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; } .gh .icon { fill: currentColor; color: var(--deep); }
 .froms { display: grid; gap: 6px; margin-top: 12px; } .froms > small { color: var(--muted); font-size: 14px; } .from { display: flex; align-items: center; gap: 12px; padding: 7px; border-radius: 18px; background: var(--haze); } .from:hover .mini-text b { text-decoration: underline; }
 .door { min-height: 100dvh; align-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; } .door img { width: 92px; height: 92px; border-radius: 26px; box-shadow: var(--lift); } .door form { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; max-width: 360px; } .door .big { margin-top: 8px; }
+
+.again { display: grid; gap: 10px; }
+.left button.link { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.name-limit { display: flex; gap: 8px; margin-top: 6px; }
+.name-limit .field { min-width: 0; width: 7em; }
