@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { placeFor, safeName, usefulName } from '../src/lib/names'
-import { findLinks, ownFolder, readLink } from '../src/lib/sources'
+import { findLinks, isSound, readLink } from '../src/lib/sources'
 
 const folderOf = (url: string) => readLink(url)?.folder
 const keyOf = (url: string) => readLink(url)?.key
@@ -18,8 +18,8 @@ describe('where a link belongs', () => {
     expect(folderOf('https://www.instagram.com/p/BoHk1haB5tM/')).toBe('Instagram Posts')
   })
   it('knows songs, direct files and other sites', () => {
-    expect(readLink('https://open.spotify.com/intl-en/track/4cOdK2wGLETKBW3PvgPWqT?si=1')).toMatchObject({ kind: 'song', folder: 'Audio' })
-    expect(readLink('https://example.com/a/report.pdf')).toMatchObject({ kind: 'file', folder: 'Documents' })
+    expect(readLink('https://open.spotify.com/intl-en/track/4cOdK2wGLETKBW3PvgPWqT?si=1')).toMatchObject({ kind: 'song', folder: 'Spotify' })
+    expect(readLink('https://example.com/a/report.pdf')).toMatchObject({ kind: 'file', folder: 'Files' })
     expect(folderOf('https://x.com/a/status/1')).toBe('X')
     expect(folderOf('https://notx.com/a')).toBe('notx.com')
   })
@@ -44,13 +44,11 @@ describe('the same post is only saved once', () => {
   })
 })
 
-describe('own files', () => {
-  it('splits into songs, videos and posts', () => {
-    expect(ownFolder('audio/mpeg', 'a.mp3')).toBe('My Songs')
-    expect(ownFolder('video/mp4', 'a.mp4')).toBe('My Videos')
-    expect(ownFolder('image/jpeg', 'a.jpg')).toBe('My Posts')
-    expect(ownFolder('', 'song.flac')).toBe('My Songs')
-    expect(ownFolder('application/pdf', 'a.pdf')).toBe('Documents')
+describe('links to a plain file', () => {
+  it('go to Files, except sound', () => {
+    for (const name of ['plan.zip', 'photo.jpg', 'clip.mp4', 'sheet.xlsx']) expect(readLink(`https://example.com/${name}`)).toMatchObject({ kind: 'file', folder: 'Files' })
+    expect(readLink('https://example.com/talk.mp3')).toMatchObject({ kind: 'file', folder: 'Audio' })
+    expect(isSound('', 'song.flac')).toBe(true)
   })
 })
 

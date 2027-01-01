@@ -83,10 +83,10 @@ describe('when Gemini cannot be used', () => {
     phone.key = false
     await store.addOwn(own('Trip to Goa.mp4', 'g'))
     await until(() => !!store.getState().items[0]?.problem)
-    expect([...phone.disk.keys()]).toEqual([`My Videos/${UNSORTED}/Trip to Goa.mp4`])
+    expect([...phone.disk.keys()]).toEqual([`Files/${UNSORTED}/Trip to Goa.mp4`])
     phone.key = true
     await store.sortAll(true)
-    expect([...phone.disk.keys()]).toEqual(['My Videos/Food/Trip to Goa.mp4'])
+    expect([...phone.disk.keys()]).toEqual(['Files/Food/Trip to Goa.mp4'])
   })
   it('never sends a private file', async () => {
     phone.key = false
@@ -167,7 +167,7 @@ describe('own files', () => {
     await store.addOwn(mine('/DCIM/Goa walk.mp4', 'l1'))
     await settled()
     const [item] = store.getState().items
-    expect(item).toMatchObject({ folder: 'My Videos', theme: 'Food', files: [{ path: 'linked:/DCIM/Goa walk.mp4' }] })
+    expect(item).toMatchObject({ folder: 'Files', theme: 'Food', files: [{ path: 'linked:/DCIM/Goa walk.mp4' }] })
     phone.disk.set('linked:/DCIM/Goa walk.mp4', 'original')
     await store.rename(item.id, 'Another name')
     await store.setTheme(item.id, 'Travel')
@@ -179,7 +179,7 @@ describe('own files', () => {
     await store.addOwn(mine('/DCIM/Goa walk.mp4', 'l2'))
     await settled()
     await store.moveIn(store.getState().items[0].id)
-    expect([...phone.disk.entries()]).toEqual([['My Videos/Food/Goa walk.mp4', 'original']])
+    expect([...phone.disk.entries()]).toEqual([['Files/Food/Goa walk.mp4', 'original']])
   })
   it('are found again after the user moved them', async () => {
     await store.addOwn(mine('/DCIM/a.mp4', 'l3'))
@@ -196,9 +196,9 @@ describe('themes', () => {
     await settled()
     expect(await store.addTheme('music')).toMatch(/already/)
     expect(await store.renameTheme('Food', 'Cooking')).toBeUndefined()
-    expect([...phone.disk.keys()]).toEqual(['My Videos/Cooking/Dosa recipe.mp4'])
+    expect([...phone.disk.keys()]).toEqual(['Files/Cooking/Dosa recipe.mp4'])
     await store.removeTheme('Cooking')
-    expect([...phone.disk.keys()]).toEqual(['My Videos/Other/Dosa recipe.mp4'])
+    expect([...phone.disk.keys()]).toEqual(['Files/Other/Dosa recipe.mp4'])
     await store.addTheme('Food')
   })
   it('offers a new theme and waits for a yes', async () => {
@@ -209,33 +209,114 @@ describe('themes', () => {
     expect(item).toMatchObject({ theme: 'Other', suggested: 'Gardening' })
     expect(store.getState().themes).not.toContain('Gardening')
     await store.answerSuggestion(item.id, true)
-    expect([...phone.disk.keys()]).toEqual(['My Videos/Gardening/Growing tomatoes.mp4'])
+    expect([...phone.disk.keys()]).toEqual(['Files/Gardening/Growing tomatoes.mp4'])
   })
   it('never writes over a file it does not know', async () => {
-    phone.disk.set('My Videos/Food/Dosa recipe.mp4', 'someone else')
+    phone.disk.set('Files/Food/Dosa recipe.mp4', 'someone else')
     await store.addOwn(own('Dosa recipe.mp4', 'd2'))
     await settled()
-    expect(phone.disk.get('My Videos/Food/Dosa recipe.mp4')).toBe('someone else')
-    expect(phone.disk.has('My Videos/Food/Dosa recipe [2].mp4')).toBe(true)
+    expect(phone.disk.get('Files/Food/Dosa recipe.mp4')).toBe('someone else')
+    expect(phone.disk.has('Files/Food/Dosa recipe [2].mp4')).toBe(true)
+  })
+})
+
+describe('any other kind of file', () => {
+  it('goes to Files too, and is sorted by its name without being read', async () => {
+    await store.addOwn([...own('House plan.zip', 'z1', 'application/zip'), ...own('Morning raga.flac', 'z2', 'application/octet-stream')])
+    await settled()
+    expect([...phone.disk.keys()].sort()).toEqual(['Files/Food/House plan.zip', 'Files/Food/Morning raga.flac'])
+    expect(store.getState().items.map((i) => i.kind).sort()).toEqual(['audio', 'document'])
+    const asked = phone.sent.find((b) => b.includes('House plan'))!
+    expect((JSON.parse(asked) as { input: unknown[] }).input).toHaveLength(1)
+  })
+})
+
+describe('files in Other', () => {
+  const greet = async (hash: string) => {
+    Object.assign(phone.reading, { theme: 'Other', summary: 'A desk calendar displaying Happy New Year 2027.' })
+    await store.addOwn(own('Happy New Year.jpg', hash, 'image/jpeg'))
+    await settled()
+    await store.sortAll()
+    phone.sent.length = 0
+  }
+  const asked = () => phone.sent.filter((b) => b.includes('no theme was found')).length
+  it('move to a theme the user makes, even if the first look said no', async () => {
+    await greet('w1')
+    phone.answers.push({ files: [] }, { places: [{ file: 1, theme: 'Wishes' }] })
+    await store.addTheme('Wishes')
+    await until(() => store.getState().items[0].theme === 'Wishes')
+    expect([...phone.disk.keys()]).toEqual(['Files/Wishes/Happy New Year.jpg'])
+    await until(() => store.getState().moved?.name === 'Wishes')
+    // Undo means that the user wants it in Other: it is never moved again.
+    await store.undoMoved()
+    await store.sortAll()
+    expect(store.getState().items[0]).toMatchObject({ theme: 'Other', placed: true })
+    await store.removeTheme('Wishes')
+  })
+  it('that an earlier version left there are looked at once, not again and again', async () => {
+    await greet('w2')
+    const [item] = store.getState().items
+    delete (item as { judged?: string }).judged
+    await store.sortAll()
+    expect(asked()).toBe(1)
+    await store.sortAll()
+    await store.sortAll()
+    expect(asked()).toBe(1)
+  })
+  it('stay there when they are private or the user put them there', async () => {
+    await greet('w3')
+    const [item] = store.getState().items
+    await store.setPrivate(item.id, true)
+    await store.addTheme('Wishes')
+    await store.sortAll()
+    expect(phone.sent).toHaveLength(0)
+    await store.setTheme(item.id, 'Other')
+    await store.setPrivate(item.id, false)
+    await store.sortAll()
+    expect(phone.sent).toHaveLength(0)
+    await store.removeTheme('Wishes')
+  })
+  it('tells Gemini which themes are the user’s own', async () => {
+    await store.addTheme('Wishes')
+    await store.addOwn(own('Diwali.mp4', 'w4'))
+    await settled()
+    expect(phone.sent.some((b) => /The owner made these themes: [^.]*Wishes/.test(b))).toBe(true)
+    await store.removeTheme('Wishes')
   })
 })
 
 describe('own level-one folders', () => {
   it('come after the main ones, which are there from the start', async () => {
-    const main = ['YouTube', 'YouTube Shorts', 'Instagram Reels', 'Instagram Posts', 'Audio', 'My Songs', 'My Videos', 'My Posts']
+    const main = ['YouTube', 'YouTube Shorts', 'Instagram Reels', 'Instagram Posts', 'Spotify', 'Audio', 'Files']
     expect(store.allFolders()).toEqual(main)
     expect(await store.addFolder('youtube')).toMatch(/already/)
     await store.addFolder('College')
     await store.addOwn(own('Notes.pdf', 'pdf', 'application/pdf'))
     await settled()
-    expect(store.allFolders()).toEqual([...main, 'College', 'Documents'])
+    expect(store.allFolders()).toEqual([...main, 'College'])
     await store.removeFolder('College')
+  })
+  it('moves what an earlier version kept elsewhere to Spotify and Files', async () => {
+    const song = { theme: 'Music', kind: 'audio', summary: '', tags: [], notes: [], status: 'ready', added: 1 }
+    const file = (n: string) => [{ path: `Audio/Music/${n}.m4a`, mime: 'audio/mp4', size: 1, hash: n }]
+    const items = phone.stores.get('items')!
+    items.set('s1', { ...song, id: 's1', key: 'spotify:1', folder: 'Audio', title: 'One', files: file('One') })
+    items.set('s2', { ...song, id: 's2', key: 'https://soundcloud.com/a', folder: 'Audio', title: 'Two', files: file('Two') })
+    items.set('s3', { ...song, id: 's3', key: 'spotify:3', folder: 'Audio', title: 'Three', files: file('Three'), placed: true })
+    items.set('d1', { ...song, id: 'd1', key: 'own:1', folder: 'Documents', theme: 'Education', title: 'Notes', files: [{ path: 'Documents/Education/Notes.pdf', mime: 'application/pdf', size: 1, hash: 'd1' }] })
+    items.set('d2', { ...song, id: 'd2', key: 'own:2', folder: 'My Videos', title: 'Goa', files: [{ path: 'linked:/DCIM/Goa.mp4', mime: 'video/mp4', size: 1, hash: 'd2' }], placed: true })
+    phone.disk.set('Documents/Education/Notes.pdf', 'd1')
+    for (const n of ['One', 'Two', 'Three']) phone.disk.set(`Audio/Music/${n}.m4a`, n)
+    vi.stubGlobal('addEventListener', () => {}); vi.stubGlobal('setInterval', () => 0)
+    try { await store.start() } finally { vi.unstubAllGlobals() }
+    expect([...phone.disk.keys()].sort()).toEqual(['Audio/Music/Three.m4a', 'Audio/Music/Two.m4a', 'Files/Education/Notes.pdf', 'Spotify/Music/One.m4a'])
+    expect(store.itemOf('d2')).toMatchObject({ folder: 'Files', files: [{ path: 'linked:/DCIM/Goa.mp4' }] })
   })
   it('can be made, filled, renamed, and only removed when empty', async () => {
     await store.addOwn(own('Dosa recipe.mp4', 'f1'))
     await settled()
     const { id } = store.getState().items[0]
-    expect(await store.addFolder('My Videos')).toMatch(/already/)
+    expect(await store.addFolder('files')).toMatch(/already/)
     expect(await store.addFolder('College')).toBeUndefined()
     expect(store.allFolders()).toContain('College')
     await store.setFolder(id, 'College')
@@ -264,9 +345,9 @@ describe('a new folder or theme fills itself', () => {
     phone.answers.push({ files: [1, 77] })
     await store.addFolder('Trips')
     await until(() => !!store.getState().moved)
-    expect([...phone.disk.keys()].sort()).toEqual(['My Videos/Food/Dosa recipe.mp4', 'Trips/Food/Goa beach walk.mp4'])
+    expect([...phone.disk.keys()].sort()).toEqual(['Files/Food/Dosa recipe.mp4', 'Trips/Food/Goa beach walk.mp4'])
     await store.undoMoved()
-    expect([...phone.disk.keys()].sort()).toEqual(['My Videos/Food/Dosa recipe.mp4', 'My Videos/Food/Goa beach walk.mp4'])
+    expect([...phone.disk.keys()].sort()).toEqual(['Files/Food/Dosa recipe.mp4', 'Files/Food/Goa beach walk.mp4'])
     await store.removeFolder('Trips')
     phone.answers.push({ files: [1] })
     await store.addTheme('Beaches')
@@ -305,7 +386,7 @@ describe('a new folder or theme fills itself', () => {
     phone.reading.folder = 'none of these'
     await store.addOwn(own('Vada batter.mp4', 'n6'))
     await settled()
-    expect([...phone.disk.keys()]).toContain('My Videos/Food/Vada batter.mp4')
+    expect([...phone.disk.keys()]).toContain('Files/Food/Vada batter.mp4')
   })
 })
 
@@ -322,7 +403,7 @@ describe('chat', () => {
     expect(messages[1].proposals).toHaveLength(1)
     expect(store.getState().items[0].theme).toBe('Food')
     await chat.decide(thread, messages[1].at, 0, true)
-    expect([...phone.disk.keys()]).toEqual(['My Videos/Travel/Dosa recipe.mp4'])
+    expect([...phone.disk.keys()]).toEqual(['Files/Travel/Dosa recipe.mp4'])
   })
   it('falls back to words when the limit is reached', async () => {
     await store.addOwn(own('Dosa recipe.mp4', 'd4'))

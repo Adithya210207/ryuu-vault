@@ -227,7 +227,7 @@ const calls = {
   },
 
   async pick() {
-    const { filePaths } = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'Photos, videos, songs and documents', extensions: Object.keys(TYPES) }, { name: 'All files', extensions: ['*'] }] })
+    const { filePaths } = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'All files', extensions: ['*'] }, { name: 'Photos, videos, songs and documents', extensions: Object.keys(TYPES) }] })
     const files = []
     for (const file of filePaths) {
       link(file)

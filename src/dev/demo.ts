@@ -36,9 +36,9 @@ const SAMPLES: Sample[] = [
   { folder: 'YouTube Shorts', theme: 'Food', title: 'மொறு மொறு தோசை', creator: 'Amma Samayal', seconds: 47, art: ['Crispy dosa', 85, true], summary: 'How to get a crisp dosa on an iron pan. Explains batter thickness and heat.', tags: ['dosa', 'breakfast', 'recipe'], speech: 'முதலில் தோசை மாவு தயார் செய்யுங்கள்' },
   { folder: 'Instagram Posts', theme: 'Travel', title: 'Hidden beaches in Goa', creator: 'slowtravel', kind: 'photo', count: 4, art: ['Hidden beaches\nin Goa', 205], summary: 'Four quiet beaches in south Goa with how to reach each one.', tags: ['goa', 'beach', 'travel'] },
   { folder: 'Instagram Posts', theme: 'Other', title: 'Growing tomatoes on a balcony', creator: 'green.corner', kind: 'photo', suggested: 'Gardening', art: ['Balcony\ntomatoes', 140], summary: 'Pot size, soil mix and watering for balcony tomatoes.', tags: ['plants', 'tomato'] },
-  { folder: 'Audio', theme: 'Music', title: 'The Band - First Song', creator: 'The Band', kind: 'audio', seconds: 214, art: ['First Song', 330], summary: 'Song by The Band from “First Album”.', tags: ['song', 'the band'] },
-  { folder: 'My Videos', theme: 'Travel', title: 'Goa trip sunset', seconds: 23, art: ['Sunset', 30], summary: 'Sunset over the sea with friends talking about dinner.', tags: ['goa', 'sunset'] },
-  { folder: 'Documents', theme: 'Education', title: 'Operating systems notes', kind: 'document', private: true, art: ['', 0], summary: '', tags: ['college'] },
+  { folder: 'Spotify', theme: 'Music', title: 'The Band - First Song', creator: 'The Band', kind: 'audio', seconds: 214, art: ['First Song', 330], summary: 'Song by The Band from “First Album”.', tags: ['song', 'the band'] },
+  { folder: 'Files', theme: 'Travel', title: 'Goa trip sunset', seconds: 23, art: ['Sunset', 30], summary: 'Sunset over the sea with friends talking about dinner.', tags: ['goa', 'sunset'] },
+  { folder: 'Files', theme: 'Education', title: 'Operating systems notes', kind: 'document', private: true, art: ['', 0], summary: '', tags: ['college'] },
 ]
 
 async function seed() {
@@ -48,7 +48,7 @@ async function seed() {
     const [mime, end] = { video: ['video/mp4', 'mp4'], photo: ['image/jpeg', 'jpg'], audio: ['audio/mp4', 'm4a'], document: ['application/pdf', 'pdf'] }[kind]
     const id = `demo${i}`
     const files = Array.from({ length: count }, (_, n) => ({ path: `${s.folder}/${s.theme}/${s.title}${count > 1 ? ` (${n + 1})` : ''}.${end}`, mime, size: 2_400_000 + i * 910_000, hash: `${id}-${n}` }))
-    await db.put('items', id, { id, key: id, kind, notes: [], files, status: 'ready', added: Date.now() - i * 7_000_000, url: s.folder.startsWith('My ') || kind === 'document' ? undefined : `https://example.com/${id}`,
+    await db.put('items', id, { id, key: id, kind, notes: [], files, status: 'ready', added: Date.now() - i * 7_000_000, url: s.folder === 'Files' || kind === 'document' ? undefined : `https://example.com/${id}`,
       thumb: text ? `https://picsum.photos/id/${PHOTOS[i]}/${tall ? '540/800' : '600/450'}` : undefined, ...s } as Item)
     await db.put('texts', id, { id, caption: s.title, transcript: speech ?? '', onScreen: '' } satisfies Texts)
   }
@@ -66,6 +66,7 @@ function gemini(body: string) {
   const { input, response_format: { schema: { properties } } } = JSON.parse(body) as { input: { text?: string }[]; response_format: { schema: { properties: object } } }
   if ('words' in properties) return { words: [] }
   if ('ok' in properties) return { ok: true }
+  if ('places' in properties) return { places: [] }
   if (!('text' in properties) && 'files' in properties) {
     const name = /called "(.*?)"/.exec((JSON.parse(body) as { system_instruction: string }).system_instruction)![1].toLowerCase()
     const like = { recipes: ['recipe', 'curry'], cooking: ['recipe', 'curry'], goa: ['goa'], trips: ['goa', 'travel'] }[name] ?? name.split(/\W+/).filter((w) => w.length > 2).map((w) => w.replace(/(ing|s)$/, ''))

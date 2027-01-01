@@ -1,7 +1,7 @@
 /** Everything asked of Gemini, with the user's own Google AI Studio key. */
 import { db } from './db'
 import { native } from './native'
-import type { AiNote } from './types'
+import { FIRST_THEMES, type AiNote } from './types'
 
 /** Each model has its own free allowance, so with Auto the second one takes over when the first runs out. */
 const AUTO = ['gemini-helium', 'gemini-3.5-flash-lite']
@@ -130,6 +130,16 @@ export type Reading = {
 /** Offered next to the user's own folders, because most files belong with their source. */
 export const STAY = 'none of these'
 
+/** The owner's own themes say what matters to them, so they come before the general ones, and "Other" comes last. */
+function choosing(themes: string[]): string {
+  const own = themes.filter((t) => !FIRST_THEMES.includes(t))
+  return [
+    own.length ? `The owner made these themes: ${own.map((t) => `"${t}"`).join(', ')}. If a file fits one of them, choose it, even when a general theme would fit too.` : '',
+    'Read a theme name broadly, the way its owner would: a greeting for New Year, a festival or a birthday belongs in a theme called Wishes, and a clip from a series in one called Anime. Names may be English, Hindi or Tamil.',
+    'Choose "Other" only when no other theme could reasonably hold the file.',
+  ].filter(Boolean).join(' ')
+}
+
 /** Reads one file: name, two-line summary, theme, tags, transcript and anything about AI. */
 export function readFile(themes: string[], folders: string[], about: string, input: Input[]): Promise<Reading> {
   const system = [
@@ -137,7 +147,8 @@ export function readFile(themes: string[], folders: string[], about: string, inp
     DATA, SPEECH,
     'title: a specific English name of 3 to 10 words saying what the file is about, without emoji or hashtags.',
     'summary: English, at most two short sentences, naming the concrete things shown or said (people, tools, dishes, places). No phrases like "this video".',
-    'theme: the single best match from the list. newTheme: leave empty unless no listed theme except "Other" fits.',
+    `theme: the single best match from the list. ${choosing(themes)}`,
+    'newTheme: leave empty unless no listed theme except "Other" fits.',
     folders.length ? `folder: the owner made these folders for particular subjects. Choose one only if the file clearly belongs to its subject; otherwise choose "${STAY}".` : '',
     'tags: 4 to 8 lowercase English words a person might search for.',
     'transcript: the complete speech, word for word. Empty if nobody speaks. Never invent speech over music.',
@@ -156,11 +167,20 @@ export function readFile(themes: string[], folders: string[], about: string, inp
 /** Which of these saved files belong in a folder or theme the owner has just made. */
 export async function fitting(kind: 'folder' | 'theme', name: string, cards: string[]): Promise<number[]> {
   const got = await ask<{ files: number[] }>([
-    `The owner of a saved-file library has just made a ${kind} called "${name}". Give the numbers of the files that clearly belong in it.`, DATA,
-    'Judge by what each file is about. Choose a file only if its owner would look for it there rather than where it is now. Leave out doubtful ones. An empty list is a good answer.',
-    'The name may be in English, Hindi or Tamil, or be short for something; go by its most ordinary meaning.',
+    `The owner of a saved-file library has just made a ${kind} called "${name}". Give the numbers of the files that belong in it.`, DATA,
+    'Judge by what each file is about. Read the name broadly, the way its owner would: a greeting for New Year, a festival or a birthday belongs in Wishes. It may be in English, Hindi or Tamil, or be short for something.',
+    'A file that is now in "Other" has no real place yet: choose it whenever the name can reasonably hold it. Choose a file from any other place only if its owner would rather look for it here.',
+    'If nothing belongs in it, give an empty list.',
   ].join('\n'), [{ type: 'text', text: cards.join('\n') }], object({ files: list({ type: 'integer' }) }))
-  return got.files
+  return got.files ?? []
+}
+
+/** A theme for files that ended up in "Other". */
+export async function rehome(themes: string[], cards: string[]): Promise<{ file: number; theme: string }[]> {
+  const got = await ask<{ places?: { file: number; theme: string }[] }>([
+    'These files of a saved-file library are in "Other" because no theme was found for them. Give each one the best theme from the list, by what it is about.', DATA, choosing(themes),
+  ].join('\n'), [{ type: 'text', text: cards.join('\n') }], object({ places: list(object({ file: { type: 'integer' }, theme: { type: 'string', enum: themes } })) }))
+  return got.places ?? []
 }
 
 /** One stretch of a long recording. */

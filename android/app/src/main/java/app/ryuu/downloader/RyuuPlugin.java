@@ -627,8 +627,7 @@ public class RyuuPlugin extends Plugin {
             return;
         }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            .putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "image/*", "video/*", "audio/*", "application/pdf", "text/plain" });
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(call, intent, "picked");
     }
 

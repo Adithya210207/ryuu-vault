@@ -50,6 +50,8 @@ export type Item = {
   private?: boolean
   status: Status
   problem?: string
+  /** The themes there were when Gemini last chose one, so a file in Other is looked at again when there are new ones. */
+  judged?: string
   /** How often Gemini's limit stopped this file; the others then go first. */
   tries?: number
   choices?: SongChoice[]

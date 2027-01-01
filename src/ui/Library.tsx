@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { quickSearch } from '../lib/chat'
 import { addFolder, allFolders, answerSuggestion, removeFolder, renameFolder, useEverything, useStore } from '../lib/store'
+import { FILES } from '../lib/sources'
 import { UNSORTED, type Item } from '../lib/types'
 import { clock, Confirm, count, Empty, folderHash, go, Grid, Moves, PasteBar, Picture, Top } from './bits'
 import { Icon } from './Icon'
@@ -111,7 +112,7 @@ export function Folder({ folder, theme }: { folder: string; theme?: string }) {
       {naming && <NameForm first={folder} label="Folder name" action="Rename" onSave={(name) => renameFolder(folder, name)} onClose={(name) => { setNaming(false); if (name) go('#/') }} />}
       {asking && <Confirm title={`Remove ${folder}?`} text="The folder is empty, so no file is affected." yes="Remove folder" onYes={() => { void removeFolder(folder); go('#/') }} onClose={() => setAsking(false)} />}
       {theme && <p className="crumbs"><a href="#/">Library</a> › <a href={folderHash(folder)}>{folder}</a> › {theme}</p>}
-      {!inside.length ? <Empty icon="folder" title="Nothing here yet"><p>{own ? `Open any file and choose “${folder}” under Folder to move it here.` : folder.startsWith('My ') ? 'Files you add from this device go here by themselves.' : 'Links you save from here go in by themselves.'}</p></Empty>
+      {!inside.length ? <Empty icon="folder" title="Nothing here yet"><p>{own ? `Open any file and choose “${folder}” under Folder to move it here.` : folder === FILES ? 'Files you add from this device go here by themselves.' : 'Links you save from here go in by themselves.'}</p></Empty>
         : theme ? <Grid items={inside} />
         : <Places places={branch!.themes.map((t) => ({ name: t.theme, items: t.items, href: folderHash(folder, t.theme) }))} />}
     </>

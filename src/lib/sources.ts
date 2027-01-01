@@ -3,12 +3,9 @@
 export type LinkKind = 'media' | 'song' | 'file'
 export type Link = { url: string; kind: LinkKind; folder: string; key: string }
 
-const FILE_FOLDERS: [RegExp, string][] = [
-  [/\.(mp3|m4a|aac|flac|wav|ogg|opus)$/i, 'Audio'],
-  [/\.(jpe?g|png|webp|gif|avif|heic)$/i, 'Images'],
-  [/\.(mp4|mkv|webm|mov|m4v)$/i, 'Videos'],
-  [/\.(pdf|docx?|pptx?|xlsx?|txt|md|epub|csv|zip|rar|7z)$/i, 'Documents'],
-]
+/** Links that lead straight to a file. */
+const SOUND = /\.(mp3|m4a|aac|flac|wav|ogg|opus)$/i
+const OTHER_FILE = /\.(jpe?g|png|webp|gif|avif|heic|svg|psd|mp4|mkv|webm|mov|m4v|pdf|docx?|pptx?|xlsx?|od[tsp]|rtf|txt|md|epub|csv|json|xml|srt|zip|rar|7z|tar|gz)$/i
 
 /** Folder names for sites whose address alone would look untidy. */
 const SITES: Record<string, string> = {
@@ -57,10 +54,10 @@ export function readLink(raw: string): Link | undefined {
   if (host === 'open.spotify.com') {
     const at = parts.indexOf('track')
     const id = at >= 0 ? parts[at + 1] : undefined
-    if (id) return link('song', 'Audio', `spotify:${id}`, `https://open.spotify.com/track/${id}`)
+    if (id) return link('song', 'Spotify', `spotify:${id}`, `https://open.spotify.com/track/${id}`)
   }
-  const file = FILE_FOLDERS.find(([ending]) => ending.test(url.pathname))
-  if (file) return link('file', file[1], plainKey(url))
+  if (SOUND.test(url.pathname)) return link('file', 'Audio', plainKey(url))
+  if (OTHER_FILE.test(url.pathname)) return link('file', FILES, plainKey(url))
   if ([...AUDIO_SITES].some((site) => isHost(host, site))) return link('media', 'Audio', plainKey(url))
   const site = Object.keys(SITES).find((s) => isHost(host, s))
   return link('media', site ? SITES[site] : host, plainKey(url))
@@ -77,14 +74,12 @@ export function findLinks(text: string): Link[] {
   return [...found.values()]
 }
 
-/** Own files split three ways; anything that is not a song, video or photo is a document. */
+/** For the user's own files of every kind, and links to a plain file. */
+export const FILES = 'Files'
+/** What such files were kept in before; they move to Files. */
+export const OLD_FOLDERS = ['Documents', 'My Songs', 'My Videos', 'My Posts', 'Images', 'Videos']
 /** Always shown in the library, in this order, also while empty. Others appear with their first file. */
-export const MAIN_FOLDERS = ['YouTube', 'YouTube Shorts', 'Instagram Reels', 'Instagram Posts', 'Audio', 'My Songs', 'My Videos', 'My Posts']
+export const MAIN_FOLDERS = ['YouTube', 'YouTube Shorts', 'Instagram Reels', 'Instagram Posts', 'Spotify', 'Audio', FILES]
 
-export function ownFolder(mime: string, name: string): string {
-  if (mime.startsWith('audio/')) return 'My Songs'
-  if (mime.startsWith('video/')) return 'My Videos'
-  if (mime.startsWith('image/')) return 'My Posts'
-  const folder = FILE_FOLDERS.find(([ending]) => ending.test(name))?.[1]
-  return folder === 'Audio' ? 'My Songs' : folder === 'Videos' ? 'My Videos' : folder === 'Images' ? 'My Posts' : 'Documents'
-}
+/** Some devices do not say what kind of file a song is. */
+export const isSound = (mime: string, name: string) => mime.startsWith('audio/') || SOUND.test(name)
