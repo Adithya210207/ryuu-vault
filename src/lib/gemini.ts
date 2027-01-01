@@ -215,7 +215,10 @@ const SKILL = 'A skill is something one adds to an AI assistant or agent so that
 /** Reads one file: name, two-line summary, theme, tags, transcript and anything about AI. */
 const NOTES = [
   'prompts, tools, features, skills: fill these lists whenever AI is used, shown or mentioned anywhere in the file, also when its subject is something else, such as studying, art or music. Leave a list empty only when there is nothing for it.',
-  'prompts: every instruction given to an AI, word for word from what is said or shown. A prompt must be whole: if it never appears complete, set unsure to true. tools: every AI tool or model named. features: every AI feature or technique explained. skills: every skill.',
+  'prompts: everything the owner could give an AI to make or do the same. That is every prompt shown or read out, word for word; everything a person says they asked an AI for or told it to do; and the steps, settings or effects they name for making the thing. Use the words of the file itself and keep every detail. One entry for each request or each set of steps, never a summary of what the video shows. A prompt that is shown must be whole: if it never appears complete, set unsure to true.',
+  'tools: every AI tool or model named.',
+  'features: only what a named AI tool can do by itself, such as a memory, a voice mode or a new button. A request, a way of working or a list of steps is a prompt, not a feature. Praise, such as that AI is good at editing, is neither.',
+  'skills: every skill.',
 ].join('\n')
 /** A list for each kind: asked for one mixed list, Gemini leaves kinds out. */
 const found = (): Record<string, Schema> => {

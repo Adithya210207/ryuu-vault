@@ -3,7 +3,7 @@ import { checkKey, CHOICES, standing, watchUsage, type Standing } from '../lib/g
 import { native, onPhone } from '../lib/native'
 import { SONGS } from '../lib/sources'
 import { restore } from '../lib/phone'
-import { addTheme, lockNow, setLock, removeTheme, renameTheme, saveKey, say, setModel, sortAll, useStore } from '../lib/store'
+import { addTheme, costOfAll, sortEverything, stopEverything, lockNow, setLock, removeTheme, renameTheme, saveKey, say, setModel, sortAll, useStore } from '../lib/store'
 import { checkForUpdate, installUpdate, readInfo, renewEngine, useUpdates } from '../lib/updates'
 import { clock, Confirm, count, Moves, Top } from './bits'
 import { DoorSettings } from './Door'
@@ -88,6 +88,23 @@ function Themes({ songs = false }: { songs?: boolean }) {
   )
 }
 
+/** Every file goes to Gemini once more, for a library that was sorted by an older version or with other themes. */
+function Redo() {
+  const { items, phone, keySaved, refresh } = useStore()
+  const [asking, setAsking] = useState(false)
+  const left = items.filter((i) => i.again !== undefined && !i.private).length
+  const { files, requests } = costOfAll()
+  return (
+    <section className="panel"><h2>Sort everything again</h2>
+      <p className="hint">{!onPhone && phone.length > 0 ? 'Only for files saved on this laptop. For the files on your phone, open Ryuu there and do this in its Settings.' : 'Sends all your files to Gemini once more, for better themes, summaries, prompts and skills.'}</p>
+      {left > 0 ? <div className="setting"><span role="status"><b>{count(left, 'file')} left</b><small>{refresh ? `Your Gemini limit is used up. Ryuu carries on by itself after ${clock(refresh)}.` : 'You can keep using Ryuu meanwhile.'}</small></span><button className="pill" onClick={() => void stopEverything()}>Stop</button></div>
+        : <button className="pill solid" disabled={!keySaved || !files} onClick={() => setAsking(true)}><Icon name="refresh" />Sort all files again</button>}
+      {!keySaved && <p className="hint">Add your Google AI Studio key first.</p>}
+      {asking && <Confirm calm title={`Sort ${count(files, 'file')} again?`} text={`This takes about ${count(requests, 'request')} of your Gemini limit. If that runs out, Ryuu carries on by itself when it is back. Files can move to another theme, but themes and names you chose yourself stay. Private files are never sent.`} yes="Sort again" onYes={() => void sortEverything()} onClose={() => setAsking(false)} />}
+    </section>
+  )
+}
+
 function Updates() {
   const u = useUpdates()
   return (
@@ -133,6 +150,7 @@ export function Settings() {
       {onPhone ? <LaptopLink /> : <PhoneLink />}
       <Themes />
       <Themes songs />
+      <Redo />
       <DoorSettings />
       {onPhone && <Lock />}
       <section className="panel"><h2>Where files are kept</h2><div className="setting"><span><small>{folder}</small></span>

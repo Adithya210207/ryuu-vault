@@ -370,10 +370,14 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
 function mayRead(id: string) { const item = itemOf(id); if (!item || item.private) throw new Error('withdrawn') }
 
 /** Raised when files are looked at more closely than before, so that older ones can be read again. */
-const READING = 2
-/** When to take a picture of a video. Text in a reel is often there for only a second or two, and a link at the very end. */
+const READING = 3
+/** From here on the transcript comes from the sound alone, so it need not be made again. */
+const HEARD = 2
+/** Together with the sound, well below the 20 MB Google takes at once. */
+const MOST = 14_000_000
+/** When to take a picture of a video. A whole prompt is often there for less than a second, and a link only at the very end. */
 export function moments(seconds: number): number[] {
-  const count = Math.max(3, Math.min(seconds <= 180 ? 40 : 24, Math.round(seconds / 1.5)))
+  const count = Math.max(3, Math.min(seconds <= 180 ? 60 : 24, Math.round(seconds / 0.7)))
   const at = Array.from({ length: count }, (_, i) => ((i + 0.5) * Math.max(seconds, 1)) / count)
   return [...at, Math.max(seconds - 0.2, 0)].map((s) => Math.round(s * 10) / 10)
 }
@@ -403,7 +407,8 @@ async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speec
       if (data) input.push({ type: 'audio', data, mime_type: 'audio/mp3' })
     }
     if (media.mime.startsWith('video/')) {
-      const { frames } = await native.frames({ path: media.path, at: moments(seconds), width: 768 })
+      let { frames } = await native.frames({ path: media.path, at: moments(seconds), width: 768 })
+      while (frames.length > 1 && frames.reduce((sum, f) => sum + f.data.length, 0) > MOST) frames = frames.filter((_, i) => (frames.length - 1 - i) % 2 === 0)
       for (const f of frames) input.push({ type: 'text', text: `Picture at ${f.at} seconds:` }, { type: 'image', data: f.data, mime_type: 'image/jpeg' })
     }
   }
@@ -428,6 +433,8 @@ const wordsOf = (item: Item, t?: Texts) => [item.title, item.summary, t?.caption
 async function sortItem(item: Item, again = false) {
   if (!again) await change(item.id, { status: 'sorting' })
   const texts = (await db.get<Texts>('texts', item.id)) ?? { id: item.id, caption: '', transcript: '', onScreen: '' }
+  // A transcript that came from the sound alone is as good as a new one. All stretches count as done.
+  if (again && !item.again && ((item.read ?? 0) >= HEARD || (item.seconds ?? 0) > STRETCH)) texts.parts ??= Array.from({ length: LONGEST / STRETCH }, (_, n) => (n ? '' : texts.transcript))
   const { input, speech } = await gather(item, texts)
   const about = [`Saved from: ${item.folder}`, item.creator && `Account: ${item.creator}`, item.seconds && `Length: ${item.seconds} seconds`, `File name or caption: ${texts.caption || '(none)'}`,
     item.again && `The owner read your earlier description of this file and says what is wrong with it: ${item.again}`,
@@ -508,7 +515,7 @@ export const UNREADABLE = 'Gemini could not read this file. Choose a theme yours
 
 export const setTheme = (id: string, theme: string) => {
   const item = itemOf(id)
-  return item && arrange(id, theme, item.title, { placed: true, suggested: undefined, ...(item.status === 'unsorted' && (item.private || item.problem === UNREADABLE) ? { status: 'ready' as const, problem: undefined } : {}) })
+  return item && arrange(id, theme, item.title, { placed: true, suggested: undefined, ...(isSong(item) ? { again: undefined } : {}), ...(item.status === 'unsorted' && (item.private || item.problem === UNREADABLE) ? { status: 'ready' as const, problem: undefined } : {}) })
 }
 export const rename = (id: string, title: string) => {
   const item = itemOf(id)
@@ -528,7 +535,7 @@ export const setStarred = (id: string, on: boolean) => change(id, { starred: on 
 export async function setPrivate(id: string, on: boolean) {
   const item = itemOf(id)
   if (!item) return
-  await change(id, { private: on, ...(on && item.status === 'unsorted' ? { problem: undefined } : {}) })
+  await change(id, { private: on, ...(on ? { again: undefined } : {}), ...(on && item.status === 'unsorted' ? { problem: undefined } : {}) })
   if (!on) void sortAll()
 }
 
@@ -566,7 +573,7 @@ const isSong = (i: Item) => i.folder === SONGS
 /** Without a real theme: in Other, or for a song, anywhere but in a song theme. */
 const isHomeless = (i: Item) => (isSong(i) ? same(i.theme, 'Other') || !state.songThemes.includes(i.theme) : same(i.theme, 'Other'))
 /** Files without a theme that Gemini has not yet compared with the themes there are now. */
-const homeless = () => state.items.filter((i) => i.status === 'ready' && i.files.length && !i.private && !i.placed && isHomeless(i) && i.judged !== themesNow(isSong(i)))
+const homeless = () => state.items.filter((i) => i.status === 'ready' && i.files.length && !i.private && !i.placed && (i.again === undefined ? isHomeless(i) && i.judged !== themesNow(isSong(i)) : isSong(i)))
 /** Songs and other files are never asked about together. */
 const nextHomeless = () => { const all = homeless(); return all.filter((i) => isSong(i) === isSong(all[0])).slice(0, BATCH) }
 const cardOf = (i: Item, n: number) => (itemOf(i.id)?.private ? [] : [`[${n + 1}] ${i.title} | ${i.folder} / ${i.theme} | ${i.summary} | ${i.tags.join(', ')}`])
@@ -584,9 +591,9 @@ async function findHomes() {
     }
     for (const [n, { id }] of part.entries()) {
       const item = itemOf(id)
-      if (!item || item.private || item.placed || isSong(item) !== songs || !isHomeless(item)) continue
-      const theme = themesIn(songs).find((t) => same(t, places.find((p) => p.file === n + 1)?.theme ?? '')) ?? 'Other'
-      await change(id, { judged })
+      if (!item || item.private || item.placed || isSong(item) !== songs || !(isHomeless(item) || item.again !== undefined)) continue
+      const theme = themesIn(songs).find((t) => same(t, places.find((p) => p.file === n + 1)?.theme ?? '')) ?? (isHomeless(item) ? 'Other' : item.theme)
+      await change(id, { judged, again: undefined })
       if (theme === item.theme) continue
       try {
         await arrange(id, theme, item.title, { suggested: undefined })
@@ -604,24 +611,55 @@ async function findHomes() {
 
 /** Files whose text has not been looked through a second time. */
 const unnoted = () => state.items.filter((i) => i.status === 'ready' && !i.noted && !i.private && i.files.length && !isSong(i))
-/** Files the user wants read again, and recordings from when the caption could end up as the transcript and fewer pictures were looked at. */
-const misread = () => state.items.filter((i) => i.status === 'ready' && !i.private && i.files.length && !isSong(i) && (i.again !== undefined || (i.read !== READING && /^(video|audio)$/.test(i.kind) && (i.seconds ?? 0) <= STRETCH)))
+/** Files the user wants read again, recordings from when the caption could end up as the transcript, and files about AI from when prompts were missed or taken for features. */
+const misread = () => state.items.filter((i) => i.status === 'ready' && !i.private && i.files.length && !isSong(i) && (i.again !== undefined || (i.read !== READING && (i.seconds ?? 0) <= STRETCH && ((/^(video|audio)$/.test(i.kind) && (i.read ?? 0) < HEARD) || i.notes.length > 0))))
 const unfinished = () => homeless().length + unnoted().length + misread().length
 async function readOld() {
   for (let all = misread(); all.length; all = misread()) {
     const item = all.find((i) => i.again !== undefined) ?? all[0]
+    await native.busy({ text: 'Sorting your files' }).catch(() => undefined)
     try { await sortItem(item, true) } catch (e) {
       if (e instanceof GeminiProblem && e.reason !== 'refused') throw e
       await change(item.id, { read: READING, again: undefined })
-      if (item.again !== undefined) say('This file could not be read again. Nothing was changed.')
+      if (item.again !== undefined && !redoing) say('This file could not be read again. Nothing was changed.')
     }
   }
 }
 /** The user saw that a file was described wrongly. `wrong` is what they say about it, if anything. */
 export async function readAgain(id: string, wrong = '') {
-  await change(id, { again: wrong.trim().slice(0, 500) })
+  // Heard anew as well, because the transcript may be what is wrong.
+  await change(id, { again: wrong.trim().slice(0, 500), read: undefined })
   void sortAll(true)
 }
+
+// ---- everything once more
+
+/** While the whole library is being sorted again. */
+let redoing = false
+/** Private files never go to Gemini. A song only has a theme to find, so one the user placed is done. */
+const canRedo = () => state.items.filter((i) => i.status === 'ready' && i.files.length && !i.private && !(isSong(i) && i.placed))
+const waitingAgain = (i: Item) => i.again !== undefined && !i.private
+/** How many files that is, and about how many requests it takes. */
+export function costOfAll(): { files: number; requests: number } {
+  const all = canRedo()
+  const songs = all.filter(isSong).length
+  const others = all.filter((i) => !isSong(i))
+  return { files: all.length, requests: Math.ceil(songs / BATCH) + others.reduce((n, i) => n + (/^(video|audio)$/.test(i.kind) && (i.read ?? 0) < HEARD && (i.seconds ?? 0) <= STRETCH ? 2 : 1), 0) }
+}
+async function markAll(items: Item[], again: string | undefined) {
+  const ids = new Set(items.map((i) => i.id))
+  const changed = Date.now()
+  set({ items: state.items.map((i) => (ids.has(i.id) ? { ...i, again, changed } : i)) })
+  for (const i of state.items) if (ids.has(i.id)) await db.put('items', i.id, i)
+  tellLaptop()
+}
+/** Sends every file to Gemini once more. Titles and themes the user chose stay. Goes on by itself after a limit or a restart. */
+export async function sortEverything() {
+  await markAll(canRedo().filter((i) => i.again === undefined), '')
+  void sortAll(true)
+}
+/** What is sorted by now stays so; the rest stays as it was. */
+export const stopEverything = () => markAll(state.items.filter(waitingAgain), undefined)
 async function keepNotes(id: string, notes: AiNote[], noted: boolean) {
   const item = itemOf(id)
   if (!item || item.private || (notes === item.notes && !noted)) return
@@ -673,8 +711,9 @@ export async function runChecks() {
       }
       await keepChecks(checks.slice(1))
     }
-    await findHomes()
-    do { await readOld(); await findNotes() } while (misread().length)
+    redoing = state.items.filter(waitingAgain).length > 1
+    do { await findHomes(); await readOld(); await findNotes() } while (misread().length || homeless().length)
+    if (redoing) say('All files have been sorted again.')
   } catch (e) {
     if (!(e instanceof GeminiProblem) || e.reason === 'refused') await keepChecks(checks.slice(1))
     else {
