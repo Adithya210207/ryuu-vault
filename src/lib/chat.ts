@@ -1,7 +1,7 @@
 /** Chat threads: finds files, answers from them, and proposes changes that wait for a yes. */
 import { useSyncExternalStore } from 'react'
 import { db } from './db'
-import { GeminiProblem, reply, widen, type Turn } from './gemini'
+import { GeminiProblem, patiently, reply, widen, type Turn } from './gemini'
 import { makeDoc, search, wordsOf, type Doc } from './search'
 import { addTag, everything, getState, itemOf, rename, setTheme, themesFor } from './store'
 import type { Item, Message, Proposal, Texts, Thread } from './types'
@@ -90,7 +90,7 @@ export async function answer(turns: Turn[]): Promise<Omit<Message, 'role' | 'at'
   const own = close(search(hidden.map((e) => e.doc), question)).slice(0, 3).map((h) => h.id)
   try {
     const open = all.filter((e) => !e.item.private)
-    const extra = await widen(turns)
+    const extra = await patiently(() => widen(turns), 40_000)
     const words = [...new Set([...wordsOf(question), ...extra.flatMap(wordsOf)])].filter((w) => w.length > 1)
     const hits = search(open.map((e) => e.doc), question, extra).slice(0, 14).map((h) => h.id)
     // The newest files are always included, for questions such as "the last thing I saved".
@@ -98,7 +98,7 @@ export async function answer(turns: Turn[]): Promise<Omit<Message, 'role' | 'at'
     const counts = new Map<string, number>()
     for (const { item } of open) counts.set(`${item.folder} / ${item.theme}`, (counts.get(`${item.folder} / ${item.theme}`) ?? 0) + 1)
     const cards = [`Whole library: ${open.length} files. ${[...counts].map(([k, n]) => `${k}: ${n}`).join('; ')}`, ...ids.map((id, i) => card(i + 1, made.get(id)!.item, made.get(id)!.texts, words))]
-    const got = await reply(turns, cards, getState().themes, getState().songThemes)
+    const got = await patiently(() => reply(turns, cards, getState().themes, getState().songThemes), 40_000)
     const pick = (n: number) => ids[n - 1] as string | undefined
     const proposals = got.changes.flatMap((c): Proposal[] => {
       const itemId = pick(c.file)
@@ -106,7 +106,9 @@ export async function answer(turns: Turn[]): Promise<Omit<Message, 'role' | 'at'
       // What is on the phone is changed on the phone.
       return itemId && itemOf(itemId) && value ? [{ type: c.type, itemId, value, state: 'asked' }] : []
     })
-    return { text: got.text, items: [...new Set([...got.files.flatMap((n) => pick(n) ?? []), ...own])], proposals: proposals.length ? proposals : undefined }
+    // The numbers are only between Ryuu and Gemini.
+    const text = got.text.replace(/(?:\b(?:files?|videos?|photos?)\s*)?\[(\d+)\]/gi, (all, n) => (pick(Number(n)) ? `“${made.get(pick(Number(n))!)!.item.title}”` : all))
+    return { text, items: [...new Set([...got.files.flatMap((n) => pick(n) ?? []), ...own])], proposals: proposals.length ? proposals : undefined }
   } catch (e) {
     if (!(e instanceof GeminiProblem)) throw e
     const items = close(search(all.map((x) => x.doc), question)).slice(0, 6).map((h) => h.id)

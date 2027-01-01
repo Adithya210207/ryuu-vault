@@ -27,7 +27,7 @@ function Left() {
   return (
     <div className="left"><b>Limit today</b>
       <dl>{all.map((s) => <div key={s.id}><dt>{s.name}</dt><dd><b>{big(s)}</b><small>{below(s)}</small></dd></div>)}</dl>
-      <small>{all.some((s) => s.about) && 'This is an estimate: Google does not tell apps your limit, so Ryuu goes by the usual one for a free account. It becomes exact the first time your limit runs out. '}A video or recording usually takes two, any other file one. Your phone and laptop share the limit, but each counts only its own. <a className="link" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">See the exact number at Google</a></small>
+      <small>{all.some((s) => s.about) && 'This is an estimate: Google does not tell apps your limit, so Ryuu goes by the usual one for a free account. It becomes exact the first time your limit runs out. '}A file usually takes one, and a video or recording one more for what is said. Your phone and laptop share the limit, but each counts only its own. <a className="link" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">See the exact number at Google</a></small>
     </div>
   )
 }
@@ -53,7 +53,7 @@ function Key() {
         <button className="pill solid" disabled={!value.trim() || busy}>Save</button>{changing && <button type="button" className="pill" onClick={() => { setValue(''); setChanging(false) }}>Cancel</button>}
       </form>}
       {said && <p className="hint" role="status">{said}</p>}
-      <label className="setting stack"><span><b>Model</b><small>{model ? `${CHOICES.find((c) => c.id === model)?.about}. Only this one is used; when its free limit is used up, files wait until it is back.` : 'Uses Gemini Helium, and Gemini 3.5 Flash-Lite when Helium’s free limit is used up.'}</small></span>
+      <label className="setting stack"><span><b>Model</b><small>{model ? `${CHOICES.find((c) => c.id === model)?.about}. Only this one is used; when its free limit is used up, files wait until it is back.` : 'Gemini 3.5 Flash-Lite writes down what is said, which it does in seconds. Gemini Helium does the rest, and Flash-Lite takes over when Helium’s free limit is used up.'}</small></span>
         <select value={model} onChange={(e) => { setSaid(''); void setModel(e.target.value) }}><option value="">Auto (recommended)</option>{CHOICES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       {keySaved && <Left />}
     </section>

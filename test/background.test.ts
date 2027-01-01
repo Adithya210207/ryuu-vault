@@ -3,7 +3,7 @@ import type { Item } from '../src/lib/types'
 
 /** The page without a screen: Android closes it as soon as it says that it has finished. */
 const calls = vi.hoisted(() => [] as string[])
-const item = (id: string): Item => ({ id, key: id, folder: 'Files', theme: 'Travel', kind: 'photo', title: `Photo ${id}`, summary: 'About', tags: [], notes: [], files: [{ path: `${id}.jpg`, mime: 'image/jpeg', size: 1, hash: id }], status: 'ready', read: 4, added: 1, again: '' })
+const item = (id: string): Item => ({ id, key: id, folder: 'Files', theme: 'Travel', kind: 'photo', title: `Photo ${id}`, summary: 'About', tags: [], notes: [], files: [{ path: `${id}.jpg`, mime: 'image/jpeg', size: 1, hash: id }], status: 'ready', read: 5, added: 1, again: '' })
 vi.mock('../src/lib/db', () => {
   const stores: Record<string, Map<string, unknown>> = { items: new Map(['a', 'b'].map((id) => [id, item(id)])), texts: new Map(), misc: new Map(), thumbs: new Map() }
   const slow = () => new Promise((r) => setTimeout(r, 2))

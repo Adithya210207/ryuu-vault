@@ -10,6 +10,12 @@ describe('the daily limit', () => {
     expect(dailyLimit(quota(['GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '5']))).toBeUndefined()
     expect(dailyLimit(quota(['GenerateContentInputTokensPerDay-FreeTier', '250000']))).toBeUndefined()
     expect(dailyLimit('Quota exceeded')).toBeUndefined()
+    // Word for word what Google answered in January 2027, apart from the numbers.
+    const said = (what: string) => `{"error":{"message":"Rate limit exceeded for model gemini-3.5-flash-lite (limit: ${what} on Free Tier). Please retry in 25s or upgrade your tier at https://aistudio.google.com/rate-limit.","code":"too_many_requests"}}`
+    expect(dailyLimit(said('250000 input tokens per minute'))).toBeUndefined()
+    expect(backAt(said('250000 input tokens per minute'), 0, now)).toBe(now + 26_000)
+    expect(dailyLimit(said('500 requests per day'))).toBe(500)
+    expect(backAt(said('500 requests per day'), 0, now)).toBe(nextDay(now))
   })
 })
 describe('when a limit comes back', () => {

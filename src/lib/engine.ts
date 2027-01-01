@@ -1,4 +1,5 @@
 /** Everything asked of yt-dlp: what a link holds, how to fetch it, and which video is really the song. */
+import { db } from './db'
 import { native, type Loose } from './native'
 import type { Link } from './sources'
 import type { SongChoice, Want } from './types'
@@ -20,10 +21,21 @@ let renewing: Promise<unknown> | undefined
 let idle: (() => void) | undefined
 
 /** yt-dlp must not be started while it is being replaced by a newer version. */
-async function withEngine<T>(work: () => Promise<T>): Promise<T> {
+async function once<T>(work: () => Promise<T>): Promise<T> {
   while (renewing) await renewing
   using++
   try { return await work() } finally { if (--using === 0) idle?.() }
+}
+const HOUR = 60 * 60_000
+let renewedAt = 0
+/** Sites change all the time, and the version that comes with Ryuu is soon too old for some. So a failure that says nothing else is tried once more with the newest. */
+async function withEngine<T>(work: () => Promise<T>): Promise<T> {
+  try { return await once(work) } catch (e) {
+    if (explain(e) !== OUTDATED || /cancelled/i.test(String(e)) || Date.now() - renewedAt < HOUR) throw e
+    renewedAt = Date.now()
+    try { await db.put('misc', 'engine', { version: (await replaceEngine()).replace(/^yt-dlp\s*/, ''), at: Date.now() }) } catch { throw e }
+    return once(work)
+  }
 }
 export async function replaceEngine(): Promise<string> {
   while (renewing) await renewing
@@ -36,6 +48,7 @@ export async function replaceEngine(): Promise<string> {
   return work
 }
 
+const OUTDATED = 'The download did not work. The downloader may need an update: see Settings.'
 /** What yt-dlp says when it fails, in words that help. */
 export function explain(error: unknown): string {
   const text = String((error as Error)?.message ?? error)
@@ -46,7 +59,7 @@ export function explain(error: unknown): string {
   if (/unsupported url|no video formats|no media/i.test(text)) return 'There is nothing to download at this link.'
   if (/resolve|network|timed? ?out|connection|unreachable|ENOTFOUND|getaddrinfo/i.test(text)) return 'No connection to the site. Check your internet and try again.'
   if (/no space|ENOSPC/i.test(text)) return 'There is not enough free space on this device.'
-  return 'The download did not work. The downloader may need an update: see Settings.'
+  return OUTDATED
 }
 
 const largest = (info: Info) => {

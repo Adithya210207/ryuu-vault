@@ -258,10 +258,10 @@ const calls = {
     if (value && !safeStorage.isEncryptionAvailable()) throw new Error('Windows cannot encrypt the key right now.')
     keep({ key: value ? safeStorage.encryptString(value.trim()).toString('base64') : undefined })
   },
-  async gemini({ body }) {
+  async gemini({ body, seconds = 150 }) {
     try {
       const key = safeStorage.decryptString(Buffer.from(settings().key ?? '', 'base64'))
-      const res = await net.fetch(GEMINI, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Api-Revision': '2026-05-20', 'x-goog-api-key': key }, body, signal: AbortSignal.timeout(240_000) })
+      const res = await net.fetch(GEMINI, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Api-Revision': '2026-05-20', 'x-goog-api-key': key }, body, signal: AbortSignal.timeout(Number(seconds) * 1000) })
       return { status: res.status, text: await res.text() }
     } catch (e) { return { status: e.name === 'TimeoutError' ? 504 : /decrypt/i.test(e.message) ? 401 : 0, text: '' } }
   },

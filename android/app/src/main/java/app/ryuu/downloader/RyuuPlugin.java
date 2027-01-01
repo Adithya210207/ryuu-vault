@@ -854,7 +854,7 @@ public class RyuuPlugin extends Plugin {
             HttpURLConnection web = (HttpURLConnection) new URL(GEMINI).openConnection();
             try {
                 web.setConnectTimeout(20_000);
-                web.setReadTimeout(240_000);
+                web.setReadTimeout(call.getInt("seconds", 150) * 1000);
                 web.setDoOutput(true);
                 web.setFixedLengthStreamingMode(body.length);
                 web.setRequestProperty("Content-Type", "application/json");

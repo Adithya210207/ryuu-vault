@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react'
 import { db } from './db'
 import { explain, fetchList, fetchMedia, fetchSong, findSong, look, type Preview, type SongList } from './engine'
-import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, notesIn, readFile, rehome, STAY, transcribe, type Input, type Reading } from './gemini'
+import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, notesIn, patiently, readFile, rehome, STAY, transcribe, type Input, type Reading } from './gemini'
 import { brokenOff, placeFor, safeName, usefulName } from './names'
 import { joinNotes, looksMissed, sortOut, withChoices, withProjects } from './notes'
 import { inBackground, native, onPhone, type Ask, type Loose, type Shared } from './native'
@@ -356,21 +356,11 @@ export async function chooseSong(id: string, choice: SongChoice) {
 const STRETCH = 1500
 const LONGEST = 10 * STRETCH
 
-/** Waits out the short limits (so many requests a minute) here; a longer one is for the caller. */
-async function patiently<T>(work: () => Promise<T>): Promise<T> {
-  for (let tries = 0; ; tries++) {
-    try { return await work() } catch (e) {
-      const wait = e instanceof GeminiProblem && e.reason === 'limit' && e.until ? e.until - Date.now() : Infinity
-      if (tries >= 3 || wait > 90_000) throw e
-      await new Promise((r) => setTimeout(r, Math.max(wait, 0)))
-    }
-  }
-}
 /** Asked right before anything is sent, because the user may have made the file private during a wait. */
 function mayRead(id: string) { const item = itemOf(id); if (!item || item.private) throw new Error('withdrawn') }
 
 /** Raised when files are looked at more closely than before, so that older ones can be read again. */
-const READING = 4
+const READING = 5
 /** Raised when what can be told about AI notes without Gemini has changed. */
 const NOTED = 2
 /** From here on the transcript comes from the sound alone, so it need not be made again. */
@@ -384,16 +374,18 @@ export function moments(seconds: number): number[] {
   return [...at, Math.max(seconds - 0.2, 0)].map((s) => Math.round(s * 10) / 10)
 }
 
-async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speech?: string }> {
+async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speech?: string; seconds?: number }> {
   const input: Input[] = []
   const [file] = item.files
   if (item.kind === 'photo' || item.files.some((f) => f.mime.startsWith('image/'))) {
     for (const f of item.files.filter((f) => f.mime.startsWith('image/')).slice(0, 10)) input.push({ type: 'image', data: (await native.read({ path: f.path, width: 1280 })).data, mime_type: 'image/jpeg' })
   }
   let speech: string | undefined
+  let long: number | undefined
   const media = item.files.find((f) => /^(video|audio)\//.test(f.mime))
   if (media) {
     const { seconds } = await native.length({ path: media.path })
+    long = seconds || undefined
     // The sound goes alone first: next to a caption or pictures, Gemini copies those instead of listening.
     // Kept after every stretch, so a limit halfway does not mean starting again.
     const parts = texts.parts ?? []
@@ -421,7 +413,7 @@ async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speec
     if (pdf) input.push({ type: 'document', data, mime_type: file.mime })
     else texts.transcript = new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))).slice(0, 200_000)
   }
-  return { input, speech }
+  return { input, speech, seconds: long }
 }
 
 /** Only a whole web address is worth keeping. */
@@ -437,8 +429,8 @@ async function sortItem(item: Item, again = false) {
   const texts = (await db.get<Texts>('texts', item.id)) ?? { id: item.id, caption: '', transcript: '', onScreen: '' }
   // A transcript that came from the sound alone is as good as a new one. All stretches count as done.
   if (again && !item.again && ((item.read ?? 0) >= HEARD || (item.seconds ?? 0) > STRETCH)) texts.parts ??= Array.from({ length: LONGEST / STRETCH }, (_, n) => (n ? '' : texts.transcript))
-  const { input, speech } = await gather(item, texts)
-  const about = [`Saved from: ${item.folder}`, item.creator && `Account: ${item.creator}`, item.seconds && `Length: ${item.seconds} seconds`, `File name or caption: ${texts.caption || '(none)'}`,
+  const { input, speech, seconds } = await gather(item, texts)
+  const about = [`Saved from: ${item.folder}`, item.creator && `Account: ${item.creator}`, item.seconds && `Length: ${item.seconds} seconds`, item.title !== 'New file' && `Its name now: ${item.title}`, `File name or caption: ${texts.caption || '(none)'}`,
     item.again && `The owner read your earlier description of this file and says what is wrong with it: ${item.again}`,
     (speech ?? texts.transcript) && `Its text or speech, already written down word for word:\n${speech ?? texts.transcript}`].filter(Boolean).join('\n')
   let judged = ''
@@ -446,18 +438,21 @@ async function sortItem(item: Item, again = false) {
   mayRead(item.id)
   const now = itemOf(item.id)!
   await db.put('texts', item.id, { ...texts, parts: undefined, transcript: speech ?? texts.transcript, onScreen: got.onScreen } satisfies Texts)
+  // Tags of the user's own stay. Where it is not known whose they are, only doubles such as "3dlighting" go.
+  const bare = (t: string) => t.replace(/[^\p{L}\p{M}\p{N}]/gu, '')
+  const given = [...new Map(got.tags.map((t) => t.trim().toLowerCase().replace(/^#/, '')).filter(Boolean).map((t) => [bare(t), t])).values()].slice(0, 10)
+  const kept = again ? now.tags.filter((t) => !now.given?.includes(t) && !given.some((g) => bare(g) === bare(t))) : []
   const words = [got.summary, texts.caption, speech ?? texts.transcript, got.onScreen].join('\n')
   const notes = withChoices(now, withProjects(sortOut(got.notes, words), words, got.summary))
   const listed = themeWith(state.themes.find((t) => same(t, got.theme)) ?? 'Other', notes)
   // A theme the user picked while Gemini was reading wins.
   const theme = now.theme === UNSORTED || (now.again !== undefined && !now.placed && listed !== 'Other') ? listed : now.theme
   const wish = safeName(got.newTheme ?? '', 40)
-  const title = now.named ? now.title : brokenOff(now.title, texts.caption) ? safeName(got.title) || now.title : usefulName(now.title === 'New file' ? undefined : now.title, texts.caption) ?? (safeName(got.title) || now.title)
+  const title = now.named ? now.title : brokenOff(now.title, texts.caption) || (got.nameSays === false && now.title.split(/\s+/).length <= 3 && now.title !== 'New file') ? safeName(got.title) || now.title : usefulName(now.title === 'New file' ? undefined : now.title, texts.caption) ?? (safeName(got.title) || now.title)
   const folder = now.placed || !got.folder || got.folder === STAY ? undefined : state.folders.find((f) => same(f, got.folder!))
   await arrange(item.id, theme, title, {
-    ...(folder ? { folder } : {}), status: 'ready', problem: undefined, tries: undefined, again: undefined, read: READING, judged, summary: got.summary.trim(),
-    // The user may have added tags of their own, so those from before stay.
-    tags: [...new Set([...got.tags.map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 10), ...(again ? now.tags : [])])],
+    ...(folder ? { folder } : {}), status: 'ready', problem: undefined, tries: undefined, again: undefined, read: READING, judged, summary: got.summary.trim(), seconds: now.seconds ?? seconds,
+    tags: [...given, ...kept], given,
     notes, noted: looksMissed(notes, words) ? undefined : NOTED,
     suggested: listed === 'Other' && wish && !state.themes.some((t) => same(t, wish)) ? wish : undefined,
   })
@@ -483,8 +478,9 @@ async function plan(at: number) {
 }
 
 /** Sorts everything in line. Stops quietly when Gemini cannot be used and carries on later. */
-export async function sortAll(now = false) {
-  if (now && !sorting) { pausedUntil = 0; await forgetLimits() }
+/** `now`: also what could not be read before. `forget`: ask every model again, even one that is out for the day. */
+export async function sortAll(now = false, forget = now) {
+  if (now && !sorting) { pausedUntil = 0; if (forget) await forgetLimits() }
   if (sorting) return
   if (Date.now() < pausedUntil) return plan(pausedUntil)
   sorting = true
@@ -629,7 +625,9 @@ const misread = () => state.items.filter((i) => i.status === 'ready' && !i.priva
 const unfinished = () => homeless().length + unnoted().length + misread().length
 async function readOld() {
   for (let all = misread(); all.length; all = misread()) {
-    const item = all.find((i) => i.again !== undefined) ?? all[0]
+    // What the user asked for just now does not wait behind a whole library.
+    await lookForNew()
+    const item = all.find((i) => i.again !== undefined && !i.read) ?? all.find((i) => i.again !== undefined) ?? all[0]
     await native.busy({ text: 'Sorting your files' }).catch(() => undefined)
     try { await sortItem(item, true) } catch (e) {
       if (e instanceof GeminiProblem && e.reason !== 'refused') throw e
@@ -642,7 +640,7 @@ async function readOld() {
 export async function readAgain(id: string, wrong = '') {
   // Heard anew as well, because the transcript may be what is wrong.
   await change(id, { again: wrong.trim().slice(0, 500), read: undefined })
-  void sortAll(true)
+  void sortAll(true, false)
 }
 
 // ---- everything once more
@@ -669,7 +667,7 @@ async function markAll(items: Item[], again: string | undefined) {
 /** Sends every file to Gemini once more. Titles and themes the user chose stay. Goes on by itself after a limit or a restart. */
 export async function sortEverything() {
   await markAll(canRedo().filter((i) => i.again === undefined), '')
-  void sortAll(true)
+  void sortAll(true, false)
 }
 /** What is sorted by now stays so; the rest stays as it was. */
 export const stopEverything = () => markAll(state.items.filter(waitingAgain), undefined)
@@ -710,23 +708,27 @@ async function findNotes() {
 }
 
 let filling = false
+/** Finds the files for folders and themes the user just made. */
+async function lookForNew() {
+  while (checks.length) {
+    const [check] = checks
+    if (exists(check)) {
+      set({ checking: check.name })
+      const was = await findFor(check)
+      if (was.length) await keepMoved({ kind: check.kind, name: check.name, was })
+      else say(`No saved file belongs in ${check.name} yet. New ones that fit will go there.`)
+    }
+    await keepChecks(checks.slice(1))
+  }
+  set({ checking: undefined })
+}
 /** Looks through the saved files for each new folder or theme. Waits for later when Gemini cannot be used. */
 export async function runChecks() {
   if (filling || !(checks.length || (state.keySaved && unfinished())) || Date.now() < pausedUntil) return
   filling = true
   try {
-    while (checks.length) {
-      const [check] = checks
-      if (exists(check)) {
-        set({ checking: check.name })
-        const was = await findFor(check)
-        if (was.length) await keepMoved({ kind: check.kind, name: check.name, was })
-        else say(`No saved file belongs in ${check.name} yet. New ones that fit will go there.`)
-      }
-      await keepChecks(checks.slice(1))
-    }
     redoing = state.items.filter(waitingAgain).length > 1
-    do { await findHomes(); await readOld(); await findNotes() } while (misread().length || homeless().length)
+    do { await lookForNew(); await findHomes(); await readOld(); await findNotes() } while (misread().length || homeless().length || checks.length)
     if (redoing) say('All files have been sorted again.')
   } catch (e) {
     if (!(e instanceof GeminiProblem) || e.reason === 'refused') await keepChecks(checks.slice(1))

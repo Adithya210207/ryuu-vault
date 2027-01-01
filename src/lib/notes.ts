@@ -2,9 +2,12 @@
 import { repoOf } from './github'
 import type { AiNote, Item, NoteId } from './types'
 
-const AI = /\b(ai|claude|codex|cursor|copilot|chatgpt|gpt|gemini|llms?|mcp|agents?|agentic|coding assistants?)\b/i
+/** Only in capitals: "ai" is a sound in songs and a word in several languages. */
+const CAPITALS = /\bAI\b/
+const NAMES = /\b(claude|codex|cursor|copilot|chatgpt|gpt|gemini|llms?|mcp|agents?|agentic|coding assistants?)\b/i
 /** Words for what a skill is put into, or is. */
 const INTO = /\b(skills?|plug-?ins?|mcp|extensions?|connectors?|custom gpts?|agents?|assistants?|claude code|codex|cursor|copilot)\b/i
+const aboutAI = (text: string) => CAPITALS.test(text) || NAMES.test(text)
 /** "Word Garden" and "word-garden" are the same thing. */
 const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
@@ -27,7 +30,9 @@ export function projectsIn(text: string): { name: string; link: string }[] {
 /** Adds what is new. A tool that turns out to be a skill becomes one, and a prompt that broke off is replaced by the whole one. */
 export function joinNotes(old: AiNote[], more: AiNote[]): AiNote[] {
   const notes = [...old]
-  for (const raw of more) {
+  for (const given of more) {
+    // "owner/project" is an address; the name is the last part.
+    const raw = given.kind !== 'prompt' && /^[\w.-]+\/[\w.-]+$/.test(given.text) ? { ...given, text: given.text.split('/')[1] } : given
     const n = raw.kind === 'skill' ? { ...raw, use: raw.use?.trim() || undefined, link: goodLink(raw.link) } : { kind: raw.kind, text: raw.text, at: raw.at, unsure: raw.unsure, ...(goodLink(raw.link) ? { link: goodLink(raw.link) } : {}) }
     const at = notes.findIndex((o) => (o.kind === n.kind && (plain(o.text) === plain(n.text) || (n.kind === 'prompt' && plain(n.text).startsWith(plain(o.text))))) || (n.kind === 'skill' && o.kind === 'tool' && plain(o.text) === plain(n.text)) || (n.kind === 'tool' && o.kind === 'skill' && plain(o.text) === plain(n.text)))
     if (at < 0) notes.push(n)
@@ -38,9 +43,13 @@ export function joinNotes(old: AiNote[], more: AiNote[]): AiNote[] {
   return notes
 }
 
+/** A long prompt without an end was most likely cut off where the picture ends. */
+const broken = (n: AiNote) => n.kind === 'prompt' && n.text.length > 60 && !/[.!?\u2026\u0964\u3002:;)\]}"'\u201d\u2019]\s*$/.test(n.text)
+
 /** Programs that were taken for skills become a tool, and what they do a feature. A skill is known by the words around its name. */
 export function sortOut(notes: AiNote[], text: string): AiNote[] {
   return joinNotes([], notes.flatMap((n): AiNote[] => {
+    if (broken(n)) return [{ ...n, unsure: true }]
     if (n.kind !== 'skill' || n.was) return [n]
     const at = text.toLowerCase().indexOf(n.text.toLowerCase())
     const near = at < 0 ? '' : text.slice(Math.max(0, at - 150), at + n.text.length + 150)
@@ -59,7 +68,7 @@ export function withChoices(item: Pick<Item, 'notes' | 'dropped'>, fresh: AiNote
 
 /** In a file about AI assistants, a project on GitHub is something to add to one's own. Elsewhere it is a tool. */
 export function withProjects(notes: AiNote[], text: string, summary: string): AiNote[] {
-  if (!AI.test(text)) return notes
+  if (!aboutAI(text)) return notes
   const use = summary.split(/(?<=[.!?])\s/)[0]
   const known = new Set(notes.flatMap((n) => repoOf(n.link)?.toLowerCase() ?? []))
   const kind = INTO.test(text) ? 'skill' : 'tool'
@@ -67,4 +76,4 @@ export function withProjects(notes: AiNote[], text: string, summary: string): Ai
 }
 
 /** True when the text speaks of AI or of a skill, and the notes say nothing about that. */
-export const looksMissed = (notes: AiNote[], text: string) => AI.test(text) && (!notes.length || (/\b(skills?|plugins?|mcp)\b/i.test(text) && !notes.some((n) => n.kind === 'skill')))
+export const looksMissed = (notes: AiNote[], text: string) => aboutAI(text) && (!notes.length || (/\b(skills?|plugins?|mcp)\b/i.test(text) && !notes.some((n) => n.kind === 'skill')))

@@ -59,7 +59,8 @@ export type Native = {
   keySaved(): Promise<{ saved: boolean }>
   keySet(o: { value: string }): Promise<void>
   /** Sends one request to Gemini with the saved key. Status 0 means no connection. */
-  gemini(o: { body: string }): Promise<{ status: number; text: string }>
+  /** `seconds` is how long to wait for the answer. */
+  gemini(o: { body: string; seconds?: number }): Promise<{ status: number; text: string }>
 
   /** Fetches the newest yt-dlp when there is one. */
   updateEngine(): Promise<{ version: string }>

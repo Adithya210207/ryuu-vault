@@ -47,6 +47,8 @@ export type Item = {
   seconds?: number
   summary: string
   tags: string[]
+  /** The tags that came from Gemini, so that reading again replaces these and keeps the user's. */
+  given?: string[]
   notes: AiNote[]
   files: SavedFile[]
   /** When its preview picture was made. The picture is kept apart, so a long list stays light. */

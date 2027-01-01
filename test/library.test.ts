@@ -170,7 +170,7 @@ describe('reading a reel', () => {
     Object.assign(store.itemOf(id)!, { read: 3, notes: [{ kind: 'feature', text: 'AI-powered gardening' }] })
     phone.sent.length = 0
     phone.answers.push({ ...read, prompts: [{ text: 'Make me a garden where each word is a plant.', unsure: false }] })
-    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.read).toBe(4) })
+    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.read).toBe(5) })
     expect(phone.sent).toHaveLength(1)
     expect(phone.sent[0]).toContain('So this turns the list')
     expect(store.itemOf(id)?.notes.map((n) => n.kind)).toEqual(['prompt', 'skill'])
@@ -229,7 +229,8 @@ describe('reading a reel', () => {
     await until(() => store.itemOf(id)?.again === undefined)
     expect(phone.sent[1]).toContain('This is about a skill')
     expect(store.itemOf(id)).toMatchObject({ summary: 'Better.', theme: 'Travel' })
-    expect(store.itemOf(id)?.tags).toEqual(expect.arrayContaining(['new', 'mine']))
+    // Gemini's tags are replaced, the user's stay.
+    expect(store.itemOf(id)?.tags).toEqual(['new', 'mine'])
     expect(await db.get('texts', id)).toMatchObject({ transcript: 'Word for word.' })
   })
   it('reads files from before again, once, and changes nothing when that fails', async () => {
@@ -304,6 +305,18 @@ describe('sorting everything again', () => {
     Object.defineProperty(phone, 'reading', { configurable: true, writable: true, value: reading })
     expect(planned).toBeGreaterThan(Date.now())
   })
+  it('lets what the user asks for meanwhile go first', async () => {
+    const { a, d } = await fill()
+    const real = phone.reading
+    const order: string[] = []
+    Object.defineProperty(phone, 'reading', { configurable: true, get: () => { order.push(/says what is wrong/.test(phone.sent.at(-1)!) ? 'asked' : 'rest'); if (order.length === 1) void store.readAgain(d, 'Look again'); return real }, set: () => {} })
+    await store.sortEverything()
+    await until(() => !again())
+    Object.defineProperty(phone, 'reading', { configurable: true, writable: true, value: real })
+    // The one under way is finished first; the next is the one just asked for (its sound, then the rest of it).
+    expect(order.indexOf('asked')).toBeLessThanOrEqual(2)
+    expect(store.itemOf(a)?.summary).toBe('Sorted again.')
+  })
   it('finds a song theme again, unless the user chose it', async () => {
     const song = (id: string, more = {}) => ({ id, key: `spotify:${id}`, folder: 'Spotify', theme: 'Sad Songs', title: `Artist - ${id}`, kind: 'audio' as const, summary: 'Song by Artist.', tags: [], notes: [], status: 'ready' as const, added: 1, files: [{ path: `Spotify/Sad Songs/Artist - ${id}.m4a`, mime: 'audio/mp4', size: 1, hash: id }], ...more })
     const songs = [song('one'), song('two', { placed: true })]
@@ -318,14 +331,15 @@ describe('sorting everything again', () => {
 
 describe('when the Gemini limit is reached', () => {
   it('shows about how much is left from the start, and stops when the usual limit turns out wrong', async () => {
-    const helium = async () => (await standing())[0]
+    const [helium, light] = [async () => (await standing())[0], async () => (await standing())[1]]
     expect(await helium()).toMatchObject({ used: 0, limit: 20, left: 20, about: true })
-    for (let n = 1; n <= 9; n++) await store.addOwn(own(`Estimate ${n}.mp4`, `e${n}`))
+    for (let n = 1; n <= 18; n++) await store.addOwn(own(`Estimate ${n}.mp4`, `e${n}`))
     await settled()
     expect(await helium()).toMatchObject({ used: 18, left: 2, about: true })
-    for (let n = 10; n <= 11; n++) await store.addOwn(own(`Estimate ${n}.mp4`, `e${n}`))
+    expect(await light()).toMatchObject({ used: 18, left: 482, about: true })
+    for (let n = 19; n <= 21; n++) await store.addOwn(own(`Estimate ${n}.mp4`, `e${n}`))
     await settled()
-    expect(await helium()).toMatchObject({ used: 22, left: undefined, about: false })
+    expect(await helium()).toMatchObject({ used: 21, left: undefined, about: false })
   })
   const DAY = '{"error":{"message":"Quota exceeded for quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 12s."}}'
   const states = () => store.getState().items.map((i) => i.status).sort()
@@ -350,15 +364,16 @@ describe('when the Gemini limit is reached', () => {
     expect(await helium()).toMatchObject({ name: 'Gemini Helium', used: 0, left: 20, about: true })
     await store.addOwn(own('Count one.mp4', 'u1'))
     await settled()
-    expect(await helium()).toMatchObject({ used: 2, left: 18, about: true })
-    Object.assign(phone, { left: 0, said: JSON.stringify({ error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }] }] } }) })
+    expect(await helium()).toMatchObject({ used: 1, left: 19, about: true })
+    Object.assign(phone, { left: 0, said: '{"error":{"message":"Rate limit exceeded for model gemini-helium (limit: 20 requests per day on Free Tier). Please retry in 9h.","code":"too_many_requests"}}' })
     await store.addOwn(own('Count two.mp4', 'u2'))
     await until(() => !!store.getState().refresh)
-    expect(await helium()).toMatchObject({ left: 0, limit: 20, about: false, back: store.getState().refresh })
+    expect(await helium()).toMatchObject({ left: 0, limit: 20, about: false })
+    expect(Math.abs((await helium()).back! - store.getState().refresh!)).toBeLessThan(1000)
     // The next day starts again, with the limit still known.
     phone.left = Infinity
     const clock = vi.spyOn(Date, 'now').mockReturnValue(store.getState().refresh! + 1000)
-    try { await store.sortAll(); expect(await helium()).toMatchObject({ used: 2, limit: 20, left: 18 }) } finally { clock.mockRestore() }
+    try { await store.sortAll(); expect(await helium()).toMatchObject({ used: 1, limit: 20, left: 19 }) } finally { clock.mockRestore() }
   })
   it('waits out a limit of a few moments without giving up', async () => {
     Object.assign(phone, { left: 0, said: 'Please retry in 0.05s.' })
@@ -367,12 +382,30 @@ describe('when the Gemini limit is reached', () => {
     phone.left = Infinity
     await until(() => store.getState().items[0].status === 'ready')
   })
+  it('does not wait for tomorrow when one model is out for the day and the other only busy for a moment', async () => {
+    const { native } = await import('../src/lib/native')
+    const real = native.gemini
+    let light = 0
+    vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true, advanceTimeDelta: 400 })
+    try {
+      native.gemini = async (o) => {
+        const { model } = JSON.parse(o.body) as { model: string }
+        if (model === 'gemini-helium') return { status: 429, text: '{"error":{"message":"Rate limit exceeded for model gemini-helium (limit: 20 requests per day on Free Tier). Please retry in 23h."}}' }
+        return ++light === 1 ? { status: 503, text: '{"error":{"message":"high demand"}}' } : real(o)
+      }
+      await store.addOwn(own('Busy moment.mp4', 'b1'))
+      await until(() => store.getState().items[0]?.status === 'ready')
+      expect(store.getState().refresh).toBeUndefined()
+      expect((await standing())[0]).toMatchObject({ left: 0, limit: 20, about: false })
+    } finally { native.gemini = real; vi.useRealTimers() }
+  })
   it('uses the model the user chose, and only that one', async () => {
     const used = () => phone.sent.map((b) => (JSON.parse(b) as { model: string }).model)
     Object.assign(phone, { left: 0, said: DAY })
     await store.addOwn(own('Model test.mp4', 'q6'))
     await until(() => !!store.getState().refresh)
-    expect(used()).toEqual(['gemini-helium', 'gemini-3.5-flash-lite'])
+    // The light one writes down what is said; the other takes over when that one cannot.
+    expect(used()).toEqual(['gemini-3.5-flash-lite', 'gemini-helium'])
     phone.sent.length = 0
     phone.left = Infinity
     await store.setModel('gemini-4-hydrogen')
@@ -703,6 +736,6 @@ describe('chat', () => {
     phone.status = 429
     const got = await chat.answer([{ role: 'user', text: 'find dosa' }])
     expect(got.items).toHaveLength(1)
-    expect(got.text).toMatch(/limit/)
+    expect(got.text).toMatch(/limit|so many questions a minute/)
   })
 })

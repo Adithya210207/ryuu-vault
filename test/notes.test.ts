@@ -40,6 +40,7 @@ it('only real web addresses count as links', () => {
 })
 it('asks for a second look only where something may be missing', () => {
   expect(looksMissed([], 'Boil the water')).toBe(false)
+  expect(looksMissed([], 'enna thandi ai ai, ya Ali')).toBe(false)
   expect(looksMissed([], 'Ask your AI assistant')).toBe(true)
   expect(looksMissed([{ kind: 'tool', text: 'Claude' }], 'Install this Claude skill')).toBe(true)
   expect(looksMissed([{ kind: 'tool', text: 'Claude' }], 'Ask Claude')).toBe(false)
