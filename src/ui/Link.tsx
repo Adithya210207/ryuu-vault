@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { native } from '../lib/native'
-import { acceptPhone, syncPhone, unlinkPhone } from '../lib/phone'
+import { acceptPhone, moveBackup, setBackup, syncPhone, unlinkPhone } from '../lib/phone'
 import { say, useStore } from '../lib/store'
 import { Confirm, count } from './bits'
+import { Icon } from './Icon'
 
 const CODE = /^ryuu-vault:([\w-]{32,64})$/
 
@@ -102,6 +103,21 @@ function Qr({ text }: { text: string }) {
   return shape ? <svg className="qr" viewBox={`0 0 ${shape.size} ${shape.size}`} role="img" aria-label="QR code for your phone" shapeRendering="crispEdges"><rect width="100%" height="100%" fill="#fff" /><path d={shape.path} fill="#000" /></svg> : <div className="qr" />
 }
 
+/** On the laptop: a real copy of everything on the phone. Off until the user wants it, because it takes the same room again. */
+function BackupSwitch() {
+  const { backup } = useStore()
+  const [folder, setFolder] = useState('')
+  const read = () => void native.backupInfo().then((i) => setFolder(i.folder))
+  useEffect(() => { if (backup) read() }, [!!backup])
+  return (
+    <>
+      <label className="setting"><span><b>Back up my phone on this PC</b><small>Copies every file in your phone’s Ryuu to this PC whenever both are connected, with its theme, summary and albums. Files you delete on the phone stay in the backup.</small></span><input type="checkbox" role="switch" checked={!!backup} onChange={(e) => void setBackup(e.target.checked)} /></label>
+      {backup && <div className="notice"><p role="status">{backup.problem ?? (backup.left ? `${count(backup.left, 'file')} still to copy` : 'Everything is backed up')}<br /><small className="count">{folder}</small></p>
+        <div className="row"><button className="pill" onClick={() => void native.backupShow()}><Icon name="folder" />Open</button><button className="pill" onClick={() => void moveBackup().then(read, (e: Error) => say(e.message))}>Change folder</button></div></div>}
+    </>
+  )
+}
+
 /** On the laptop: the phone whose files are shown here. */
 export function PhoneLink() {
   const { link, phone } = useStore()
@@ -131,6 +147,7 @@ export function PhoneLink() {
       {link ? <>
         <div className="setting"><span><b>{link.name}</b><small>{link.near ? 'Connected' : 'Not reachable right now'} · {count(phone.length, 'file')}</small></span><button className="pill" onClick={() => void syncPhone()}>Check now</button><button className="pill" onClick={() => setAsking(true)}>Disconnect</button></div>
         {!link.near && link.problem && <p className="hint">{link.problem}</p>}
+        <BackupSwitch />
       </> : offer ? <div className="code"><Qr text={offer} /><div><b>Scan this with your phone</b>
         <p>In Ryuu Vault on the phone, open Settings and tap Connect a laptop. Both have to be on the same Wi-Fi.</p><button className="pill" onClick={() => answer(false)}>Cancel</button></div></div>
         : <><p className="hint">See your phone’s files here. Only their titles and pictures are kept on this laptop; a file comes over when you open it, and nothing from here goes to the phone.</p><button className="pill solid" onClick={show}>Show QR code</button></>}

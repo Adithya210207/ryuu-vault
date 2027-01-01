@@ -320,6 +320,52 @@ async function serve(relative, range) {
   return new Response(Readable.toWeb(createReadStream(file, { start, end })), { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) } })
 }
 
+/** The phone's backup is a folder of its own, never part of this PC's library. */
+const backup = () => settings().backup ?? path.join(app.getPath('downloads'), 'Ryuu Backup')
+Object.assign(calls, {
+  async backupInfo() {
+    await fs.mkdir(backup(), { recursive: true })
+    const { bavail, bsize } = await fs.statfs(backup())
+    return { folder: backup(), free: bavail * bsize }
+  },
+  async backupChoose() {
+    const { filePaths: [chosen] } = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Where should the backup of your phone be kept?' })
+    if (!chosen) return { folder: backup() }
+    const next = path.basename(chosen).toLowerCase() === 'ryuu backup' ? path.resolve(chosen) : path.join(chosen, 'Ryuu Backup')
+    if (`${next}${path.sep}`.startsWith(path.resolve(root()) + path.sep)) throw new Error('Choose a folder outside your Ryuu library.')
+    // What is in the old place stays there; the new one is filled from the phone.
+    keep({ backup: next })
+    return { folder: next }
+  },
+  backupShow: async () => { await fs.mkdir(backup(), { recursive: true }); await shell.openPath(backup()) },
+  async backupFile({ from, to, old, size }) {
+    const away = PHONE.exec(from)
+    if (!away) throw new Error('Not a file on the phone')
+    const target = inside(backup(), to)
+    const same = async (file) => { try { return (await fs.stat(file)).size === size } catch { return false } }
+    if (await same(target)) return
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    if (old) {
+      const was = inside(backup(), old)
+      if (!existsSync(target) && await same(was)) { await fs.rename(was, target); await fs.rmdir(path.dirname(was)).catch(() => {}); return }
+    }
+    const res = await phone.ask('GET', `/file/${away[1]}/${away[2]}`, { 'X-Original': '1' })
+    if (res.statusCode !== 200) { res.destroy(); throw new Error(res.statusCode === 404 ? 'gone' : 'The phone did not answer.') }
+    const part = `${target}.part`
+    try {
+      await pipeline(res, createWriteStream(part))
+      if (!(await same(part))) throw new Error('A file did not arrive whole.')
+      await fs.rename(part, target)
+    } finally { await fs.rm(part, { force: true }) }
+  },
+  async backupLibrary({ data }) {
+    const file = path.join(backup(), 'ryuu-library.json')
+    await fs.mkdir(backup(), { recursive: true })
+    await fs.writeFile(`${file}.part`, data)
+    await fs.rename(`${file}.part`, file)
+  },
+})
+
 /** A phone file, passed on piece by piece as it is watched. Nothing of it is kept here. */
 async function servePhone(place, range) {
   const away = /^([\w-]{1,64})\/(\d{1,3})$/.exec(place)

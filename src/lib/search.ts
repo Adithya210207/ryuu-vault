@@ -22,7 +22,7 @@ const vocabulary = new Set<string>()
 
 export function makeDoc(item: Item, texts?: Texts): Doc {
   const source: Record<Field, string> = {
-    title: item.title, tags: item.tags.join(' '), notes: item.notes.map((n) => n.text).join(' '), theme: item.theme, creator: item.creator ?? '',
+    title: item.title, tags: item.tags.join(' '), notes: item.notes.map((n) => `${n.text} ${n.use ?? ''}`).join(' '), theme: item.theme, creator: item.creator ?? '',
     summary: item.summary, folder: item.folder, caption: texts?.caption ?? '', onScreen: texts?.onScreen ?? '', transcript: texts?.transcript ?? '',
   }
   const doc = { id: item.id, words: {}, sizes: {} } as Doc

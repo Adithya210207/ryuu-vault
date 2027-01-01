@@ -16,10 +16,13 @@ One app for Android and Windows. No account needed.
 - **Share or paste.** On Android, share a link or any file from any app and choose Ryuu Vault. It works in the background and never interrupts what you are doing.
 - **Sorted for you.** Every file goes into a folder for its source, then its theme. One copy, one place.
 - **Your own files stay put.** Photos, videos, songs, PDFs and any other files you add are not copied or moved. Ryuu organises them where they are, and moves one into its folder only when you ask.
+- **Music player.** Make albums from your songs, shuffle them, loop an album or one song. On Android the music goes on with the screen off and while you use other apps.
+- **Many at once.** Select several files to move, mark or delete them together, and sort or filter any folder.
+- **Backup.** Your PC can keep a copy of everything on your phone, updated whenever both are connected.
 - **Short summaries.** Each file gets a clear name, a two-line summary and tags, in English, whatever language it is in.
 - **Find by describing.** Ask in the chat the way you remember a file. Threads are kept.
 - **Your phone on your laptop.** Scan a QR code once, and over your own Wi-Fi the laptop shows the titles and pictures of what is on your phone. A file comes over only while you open it. Nothing goes from the laptop to the phone.
-- **AI Notes.** Prompts, tools and features mentioned in your files are collected in one place.
+- **AI Notes.** Prompts, tools, features and skills mentioned in your files are collected in one place, each with a way back to the file.
 - **Your themes.** Create, rename and remove them in Settings.
 
 ## Install

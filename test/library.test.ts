@@ -32,6 +32,7 @@ vi.mock('../src/lib/native', () => ({
 
 const store = await import('../src/lib/store')
 const chat = await import('../src/lib/chat')
+const { standing } = await import('../src/lib/gemini')
 const { UNSORTED } = await import('../src/lib/types')
 const until = (test: () => boolean) => vi.waitFor(() => { if (!test()) throw new Error('not yet') }, { timeout: 4000, interval: 5 })
 const own = (name: string, hash: string, mime = 'video/mp4') => [{ temp: `t${phone.next++}`, name, mime, size: 1, hash }]
@@ -121,6 +122,21 @@ describe('when the Gemini limit is reached', () => {
     expect(states()).toEqual(['ready', 'ready', 'ready'])
     expect(store.getState().refresh).toBeUndefined()
     expect(phone.wake).toBe(0)
+  })
+  it('counts what was used, and knows what is left once Google has named the limit', async () => {
+    const helium = async () => (await standing())[0]
+    expect(await helium()).toMatchObject({ name: 'Gemini Helium', used: 0, left: undefined })
+    await store.addOwn(own('Count one.mp4', 'u1'))
+    await settled()
+    expect(await helium()).toMatchObject({ used: 1, left: undefined })
+    Object.assign(phone, { left: 0, said: JSON.stringify({ error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }] }] } }) })
+    await store.addOwn(own('Count two.mp4', 'u2'))
+    await until(() => !!store.getState().refresh)
+    expect(await helium()).toMatchObject({ left: 0, limit: 20, back: store.getState().refresh })
+    // The next day starts again, with the limit still known.
+    phone.left = Infinity
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(store.getState().refresh! + 1000)
+    try { await store.sortAll(); expect(await helium()).toMatchObject({ used: 1, limit: 20, left: 19 }) } finally { clock.mockRestore() }
   })
   it('waits out a limit of a few moments without giving up', async () => {
     Object.assign(phone, { left: 0, said: 'Please retry in 0.05s.' })
@@ -282,6 +298,60 @@ describe('files in Other', () => {
     await settled()
     expect(phone.sent.some((b) => /The owner made these themes: [^.]*Wishes/.test(b))).toBe(true)
     await store.removeTheme('Wishes')
+  })
+})
+
+describe('stars', () => {
+  it('follow a folder that gets another name, and go with it', async () => {
+    const { starOf } = store
+    for (const key of [starOf('YouTube', 'Food'), starOf('Spotify', 'Love Songs'), 'album:1']) await store.toggleStar(key)
+    await store.renameTheme('Food', 'Cooking')
+    expect(store.getState().stars).toEqual(['YouTube/Cooking', 'Spotify/Love Songs', 'album:1'])
+    await store.renameTheme('Cooking', 'Food')
+    await store.addTheme('Love Songs')
+    await store.removeTheme('Love Songs')
+    expect(store.getState().stars).toContain('Spotify/Love Songs')
+    await store.toggleStar('album:1')
+    await store.toggleStar('Spotify/Love Songs')
+    expect(store.getState().stars).toEqual(['YouTube/Food'])
+    await store.toggleStar('YouTube/Food')
+  })
+})
+
+describe('songs', () => {
+  const song = (id: string, theme: string, more = {}) => ({ id, key: `spotify:${id}`, folder: 'Spotify', theme, title: `Artist - ${id}`, kind: 'audio', summary: 'Song by Artist.', tags: [], notes: [], status: 'ready', added: 1, files: [{ path: `Spotify/${theme}/Artist - ${id}.m4a`, mime: 'audio/mp4', size: 1, hash: id }], ...more })
+  const begin = async (...all: ReturnType<typeof song>[]) => {
+    for (const i of all) { phone.stores.get('items')!.set(i.id, i); phone.disk.set(i.files[0].path, i.id) }
+    vi.stubGlobal('addEventListener', () => {}); vi.stubGlobal('setInterval', () => 0)
+    try { await store.start() } finally { vi.unstubAllGlobals() }
+  }
+  it('get a type of their own, all in one request, and never a general theme', async () => {
+    phone.sent.length = 0
+    phone.answers.push({ places: [{ file: 1, theme: 'Love Songs' }, { file: 2, theme: 'Motivational Songs' }, { file: 3, theme: 'Food' }] })
+    await begin(song('a', 'Unsorted', { added: 3 }), song('b', 'Music', { added: 2 }), song('c', 'Unsorted', { added: 1 }), song('d', 'Music', { added: 0, placed: true }))
+    await until(() => store.itemOf('c')?.theme === 'Other')
+    expect([...phone.disk.keys()].sort()).toEqual(['Spotify/Love Songs/Artist - a.m4a', 'Spotify/Motivational Songs/Artist - b.m4a', 'Spotify/Music/Artist - d.m4a', 'Spotify/Other/Artist - c.m4a'])
+    await store.sortAll()
+    expect(phone.sent).toHaveLength(1)
+    expect(phone.sent[0]).toContain('Love Songs')
+    expect(phone.sent[0]).not.toContain('Fashion & Beauty')
+    // Out of Spotify, a song theme means nothing.
+    await store.setFolder('a', 'Audio')
+    expect(store.itemOf('a')).toMatchObject({ folder: 'Audio', theme: 'Other' })
+  })
+  it('have a list of themes the user can change without touching the other one', async () => {
+    await begin(song('e', 'Love Songs'))
+    const general = [...store.getState().themes]
+    expect(await store.addTheme('Gym', true)).toBeUndefined()
+    await until(() => /No saved file belongs in Gym/.test(store.getState().message?.text ?? ''))
+    expect(store.getState().themes).toEqual(general)
+    await store.renameTheme('Love Songs', 'Romantic', true)
+    expect(store.itemOf('e')?.theme).toBe('Romantic')
+    await store.renameTheme('Romantic', 'Love Songs', true)
+    await store.removeTheme('Gym', true)
+    await store.addOwn(own('Cake.mp4', 'cake'))
+    await settled()
+    expect(phone.sent.at(-1)).not.toContain('Love Songs')
   })
 })
 

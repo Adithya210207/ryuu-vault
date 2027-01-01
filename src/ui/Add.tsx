@@ -1,12 +1,42 @@
 import { useEffect, useState } from 'react'
-import { explain, type Preview } from '../lib/engine'
+import { explain, fetchList, MOST_TRACKS, type Preview, type SongList } from '../lib/engine'
 import { readLink } from '../lib/sources'
-import { getState, lookAt, save } from '../lib/store'
+import { getState, lookAt, save, saveList, say } from '../lib/store'
 import { count, Empty, go, itemHash, length, Top } from './bits'
 import { Icon } from './Icon'
 
-/** What a pasted link holds, before anything is saved. */
+/** A playlist or album: its songs, to choose from, before anything is saved. */
+function List({ url }: { url: string }) {
+  const [list, setList] = useState<SongList>()
+  const [problem, setProblem] = useState('')
+  const [chosen, setChosen] = useState(new Set<string>())
+  useEffect(() => {
+    let live = true
+    fetchList(url).then((l) => { if (live) { setList(l); setChosen(new Set(l.tracks.map((t) => t.id))) } }, (e: Error) => { if (live) setProblem(e.message) })
+    return () => { live = false }
+  }, [url])
+  if (problem) return <><Top title="Save a playlist" back /><Empty icon="close" title="This link could not be opened"><p>{problem}</p></Empty></>
+  if (!list) return <><Top title="Save a playlist" back /><p className="hint" aria-busy="true">Looking at the list…</p></>
+  const flip = (id: string) => { const now = new Set(chosen); if (!now.delete(id)) now.add(id); setChosen(now) }
+  const here = new Set(getState().items.map((i) => i.key))
+  return (
+    <>
+      <Top title={list.name} note={count(list.tracks.length, 'song')} back />
+      <p className="hint">They are saved one after the other, and an album called {list.name} is made for them in Spotify.{list.tracks.length >= MOST_TRACKS && ` Spotify shows only the first ${MOST_TRACKS} songs of a list.`}</p>
+      <div className="row"><button className="pill solid" disabled={!chosen.size} onClick={() => { void saveList({ ...list, tracks: list.tracks.filter((t) => chosen.has(t.id)) }); say(`Saving ${count(chosen.size, 'song')}`); go('#/') }}>Save {count(chosen.size, 'song')}</button>
+        <button className="pill" onClick={() => setChosen(chosen.size ? new Set() : new Set(list.tracks.map((t) => t.id)))}>{chosen.size ? 'None' : 'All'}</button></div>
+      <ul className="choose long">{list.tracks.map((t) => <li key={t.id}><label><span className="mini-text"><b>{t.title}</b><small>{t.artist}{here.has(`spotify:${t.id}`) && ' · you have this one'}</small></span><small className="count">{length(t.seconds)}</small><input type="checkbox" checked={chosen.has(t.id)} onChange={() => flip(t.id)} /></label></li>)}</ul>
+    </>
+  )
+}
+
 export function Add({ url }: { url: string }) {
+  const link = readLink(url)
+  return link?.kind === 'list' ? <List url={link.url} /> : <One url={url} />
+}
+
+/** What a pasted link holds, before anything is saved. */
+function One({ url }: { url: string }) {
   const [seen, setSeen] = useState<Preview>()
   const [problem, setProblem] = useState('')
   const [audio, setAudio] = useState(false)

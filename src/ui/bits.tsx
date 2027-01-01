@@ -2,13 +2,14 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode
 import { db } from '../lib/db'
 import { native, readClipboard } from '../lib/native'
 import { findLinks } from '../lib/sources'
-import { addOwn, closeMoved, save, say, undoMoved, useProgress, useStore } from '../lib/store'
+import { addOwn, closeMoved, save, say, toggleStar, undoMoved, useProgress, useStore } from '../lib/store'
 import { onThePhone, type Item, type Kind } from '../lib/types'
 import { Icon, type IconName } from './Icon'
 
 export const go = (hash: string) => { location.hash = hash }
 export const folderHash = (folder: string, theme?: string) => `#/f/${encodeURIComponent(folder)}${theme ? `/${encodeURIComponent(theme)}` : ''}`
-export const itemHash = (id: string) => `#/i/${id}`
+/** With `at`, a video or song opens at that second. */
+export const itemHash = (id: string, at?: number) => `#/i/${id}${at ? `/${Math.floor(at)}` : ''}`
 
 const query = matchMedia('(min-width: 900px)')
 export const useWide = () => useSyncExternalStore((l) => { query.addEventListener('change', l); return () => query.removeEventListener('change', l) }, () => query.matches)
@@ -82,17 +83,16 @@ export function status(item: Item, percent?: number): string | undefined {
   }
 }
 
-export const Card = memo(function Card({ item, where }: { item: Item; where?: boolean }) {
+export const Card = memo(function Card({ item, where, picked, onPick }: { item: Item; where?: boolean; picked?: boolean; onPick?: () => void }) {
   const now = status(item, useProgress(item.id))
-  return (
-    <a className="card" href={itemHash(item.id)}>
-      <Thumb item={item} />
-      <span className="card-text">
-        <b>{item.title}</b>
-        {now ? <small className={item.status === 'failed' ? 'bad' : 'now'}>{now}</small> : <small>{where ? `${item.folder} › ${item.theme}` : item.summary}</small>}
-      </span>
-    </a>
-  )
+  const inside = <>
+    <Thumb item={item} />
+    {picked !== undefined && <span className="tick">{picked && <Icon name="check" size={16} />}</span>}
+    <span className="card-text">
+      <b>{item.title}</b>
+      {item.masked ? <small>Tap to open it</small> : now ? <small className={item.status === 'failed' ? 'bad' : 'now'}>{now}</small> : <small>{where ? `${item.folder} › ${item.theme}` : item.summary}</small>}
+    </span></>
+  return onPick ? <button className="card" aria-pressed={!!picked} onClick={onPick}>{inside}</button> : <a className="card" href={itemHash(item.id)}>{inside}</a>
 })
 
 export function Grid({ items, where }: { items: Item[]; where?: boolean }) {
@@ -115,10 +115,10 @@ export function Moves() {
   )
 }
 
-/** Links pasted here open a preview; songs and plain files have nothing to choose, so they save at once. */
+/** Links pasted here open a preview; single songs and plain files have nothing to choose, so they save at once. */
 export async function open(text: string) {
   const links = findLinks(text)
-  if (links.length === 1 && links[0].kind === 'media') go(`#/add/${encodeURIComponent(links[0].url)}`)
+  if (links.length === 1 && (links[0].kind === 'media' || links[0].kind === 'list')) go(`#/add/${encodeURIComponent(links[0].url)}`)
   else await save(text)
 }
 
@@ -174,3 +174,36 @@ export const Top = ({ title, note, back, children }: { title: string; note?: str
   <header className="top">{back && <button className="icon-btn" aria-label="Back" onClick={() => (history.length > 1 ? history.back() : go('#/'))}><Icon name="back" /></button>}
     <div className="top-text"><h1>{title}</h1>{note && <p>{note}</p>}</div>{children}</header>
 )
+
+/** A folder with its newest files looking out over the front. Files without a picture show as paper. */
+export function Fold({ items }: { items: Item[] }) {
+  const shown = [...items].sort((a, b) => Number(!!b.pictured) - Number(!!a.pictured) || b.added - a.added).slice(0, 2)
+  return <span className="fold">{shown.map((i) => <span className="sheet" key={i.id}><Picture item={i} /></span>)}<span className="front" /></span>
+}
+
+/** Marks a second-level folder or an album as a favourite; those come first. */
+function Star({ star, name }: { star: string; name: string }) {
+  const on = useStore().stars.includes(star)
+  return <button className="icon-btn star" aria-pressed={on} aria-label={on ? `Remove the star from ${name}` : `Star ${name}`} title={on ? 'Favourite' : 'Add to favourites'} onClick={() => void toggleStar(star)}><Icon name="star" size={20} /></button>
+}
+
+type Place = { name: string; items: Item[]; href: string; star?: string }
+/** One level of the library: sources on the first page, themes inside a source. Favourites first, the rest as it was. */
+export function Places({ places, word = 'file', children }: { places: Place[]; word?: string; children?: ReactNode }) {
+  const { stars } = useStore()
+  const last = (p: Place) => Number(!p.star || !stars.includes(p.star))
+  return <ul className="places">{[...places].sort((a, b) => last(a) - last(b)).map((p) => <li key={p.href}><a href={p.href}><Fold items={p.items} /><b>{p.name}</b><small>{p.items.length ? count(p.items.length, word) : 'Empty'}</small></a>{p.star && <Star star={p.star} name={p.name} />}</li>)}{children}</ul>
+}
+
+/** A name typed in place, with whatever is wrong with it said underneath. */
+export function NameForm({ first = '', action, label, onSave, onClose }: { first?: string; action: string; label: string; onSave: (name: string) => Promise<string | undefined>; onClose: (saved?: string) => void }) {
+  const [name, setName] = useState(first)
+  const [problem, setProblem] = useState('')
+  return (
+    <form className="name-form" onSubmit={(e) => { e.preventDefault(); void onSave(name).then((p) => { if (p) setProblem(p); else onClose(name) }) }}>
+      <div className="row"><input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={label} aria-label={label} maxLength={40} autoFocus />
+        <button className="pill solid" disabled={!name.trim()}>{action}</button><button type="button" className="pill" onClick={() => onClose()}>Cancel</button></div>
+      {problem && <p className="bad" role="alert">{problem}</p>}
+    </form>
+  )
+}

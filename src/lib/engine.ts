@@ -166,3 +166,25 @@ export async function fetchSong(job: string, song: Song, url: string): Promise<L
     ...tag('title', song.title), ...tag('track', song.title), ...tag('artist', song.artist), ...tag('album', song.album ?? song.title)]
   return (await withEngine(() => native.download({ job, args: [...QUIET, '--format', 'ba[ext=m4a]/ba/b', '--extract-audio', '--audio-format', 'm4a', ...tags, '--embed-metadata', '--no-mtime', '--output', '001.%(ext)s', '--', url] }))).files
 }
+
+export type Track = { id: string; title: string; artist: string; seconds: number }
+export type SongList = { name: string; tracks: Track[] }
+/** As many songs as Spotify shows of one list to people without an account. */
+export const MOST_TRACKS = 100
+
+/** The songs of a public playlist or album, from the player Spotify offers to other websites. */
+export function readList(html: string): SongList | undefined {
+  try {
+    const { entity } = JSON.parse(/<script id="__NEXT_DATA__"[^>]*>(.*?)<\/script>/s.exec(html)![1]).props.pageProps.state.data as { entity: { name?: string; title?: string; trackList: { uri: string; title: string; subtitle: string; duration: number }[] } }
+    const tracks = entity.trackList.flatMap((t): Track[] => {
+      const id = /^spotify:track:([A-Za-z\d]+)$/.exec(t.uri)?.[1]
+      return id ? [{ id, title: t.title, artist: t.subtitle.replace(/\u00a0/g, ' '), seconds: Math.round(t.duration / 1000) }] : []
+    })
+    return tracks.length ? { name: (entity.name || entity.title || 'Spotify').trim(), tracks } : undefined
+  } catch { return undefined }
+}
+export async function fetchList(url: string): Promise<SongList> {
+  const list = readList((await native.fetchText({ url: url.replace('open.spotify.com/', 'open.spotify.com/embed/') })).text)
+  if (!list) throw new Error('This list could not be opened. It may be private, or empty.')
+  return list
+}

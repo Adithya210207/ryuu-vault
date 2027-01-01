@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { backAt, nextDay } from '../src/lib/gemini'
+import { backAt, dailyLimit, nextDay } from '../src/lib/gemini'
 
 const at = (iso: string) => Date.parse(iso)
 const now = at('2027-01-01T20:00:00Z')
+describe('the daily limit', () => {
+  const quota = (...all: [string, string][]) => JSON.stringify({ error: { code: 429, details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: all.map(([quotaId, quotaValue]) => ({ quotaMetric: 'generate_content_free_tier_requests', quotaId, quotaDimensions: { model: 'x' }, quotaValue })) }] } })
+  it('is read from what Google says, and not mixed up with the others', () => {
+    expect(dailyLimit(quota(['GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '5'], ['GenerateRequestsPerDayPerProjectPerModel-FreeTier', '20']))).toBe(20)
+    expect(dailyLimit(quota(['GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '5']))).toBeUndefined()
+    expect(dailyLimit(quota(['GenerateContentInputTokensPerDay-FreeTier', '250000']))).toBeUndefined()
+    expect(dailyLimit('Quota exceeded')).toBeUndefined()
+  })
+})
 describe('when a limit comes back', () => {
   it('is midnight in California for the daily one, in winter and summer', () => {
     expect(nextDay(now)).toBe(at('2027-01-02T08:02:00Z'))

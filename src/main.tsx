@@ -6,6 +6,8 @@ import { createRoot } from 'react-dom/client'
 import { App } from './ui/App'
 import { startChat } from './lib/chat'
 import { inBackground, onBackButton } from './lib/native'
+import { startAlbums } from './lib/albums'
+import { startPlayer } from './lib/player'
 import { startPhone } from './lib/phone'
 import { start } from './lib/store'
 import { startUpdates } from './lib/updates'
@@ -16,5 +18,7 @@ if (!inBackground) {
   void startChat()
   void startUpdates()
   void startPhone()
+  void startAlbums()
+  void startPlayer()
   createRoot(document.getElementById('root')!).render(<App />)
 }

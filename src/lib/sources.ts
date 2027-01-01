@@ -1,6 +1,7 @@
 /** Works out where a link comes from: its level-one folder, and a key that spots the same post twice. */
 
-export type LinkKind = 'media' | 'song' | 'file'
+/** list: a playlist or album, which is many songs. */
+export type LinkKind = 'media' | 'song' | 'list' | 'file'
 export type Link = { url: string; kind: LinkKind; folder: string; key: string }
 
 /** Links that lead straight to a file. */
@@ -54,7 +55,9 @@ export function readLink(raw: string): Link | undefined {
   if (host === 'open.spotify.com') {
     const at = parts.indexOf('track')
     const id = at >= 0 ? parts[at + 1] : undefined
-    if (id) return link('song', 'Spotify', `spotify:${id}`, `https://open.spotify.com/track/${id}`)
+    if (id) return link('song', SONGS, `spotify:${id}`, `https://open.spotify.com/track/${id}`)
+    const list = parts.findIndex((p) => p === 'playlist' || p === 'album')
+    if (list >= 0 && /^[A-Za-z\d]{10,40}$/.test(parts[list + 1] ?? '')) return link('list', SONGS, `spotify-${parts[list]}:${parts[list + 1]}`, `https://open.spotify.com/${parts[list]}/${parts[list + 1]}`)
   }
   if (SOUND.test(url.pathname)) return link('file', 'Audio', plainKey(url))
   if (OTHER_FILE.test(url.pathname)) return link('file', FILES, plainKey(url))
@@ -74,12 +77,14 @@ export function findLinks(text: string): Link[] {
   return [...found.values()]
 }
 
+/** Songs saved from Spotify links; the one folder with song themes. */
+export const SONGS = 'Spotify'
 /** For the user's own files of every kind, and links to a plain file. */
 export const FILES = 'Files'
 /** What such files were kept in before; they move to Files. */
 export const OLD_FOLDERS = ['Documents', 'My Songs', 'My Videos', 'My Posts', 'Images', 'Videos']
 /** Always shown in the library, in this order, also while empty. Others appear with their first file. */
-export const MAIN_FOLDERS = ['YouTube', 'YouTube Shorts', 'Instagram Reels', 'Instagram Posts', 'Spotify', 'Audio', FILES]
+export const MAIN_FOLDERS = ['YouTube', 'YouTube Shorts', 'Instagram Reels', 'Instagram Posts', SONGS, 'Audio', FILES]
 
 /** Some devices do not say what kind of file a song is. */
 export const isSound = (mime: string, name: string) => mime.startsWith('audio/') || SOUND.test(name)

@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 const CALLS = ['ask', 'download', 'fetchFile', 'fetchText', 'cancel', 'place', 'move', 'remove', 'discard', 'missing', 'sound', 'frames', 'read', 'picture', 'length',
   'pick', 'open', 'share', 'address', 'keySaved', 'keySet', 'gemini', 'updateEngine', 'installUpdate', 'info', 'chooseFolder', 'take', 'finished', 'busy', 'wakeAt',
-  'linked', 'linkOffer', 'linkSeek', 'linkAccept', 'unlink', 'phoneHello', 'phoneAsk']
+  'linked', 'linkOffer', 'linkSeek', 'linkAccept', 'unlink', 'phoneHello', 'phoneAsk', 'backupInfo', 'backupChoose', 'backupShow', 'backupFile', 'backupLibrary']
 
 const desktop = Object.fromEntries(CALLS.map((name) => [name, async (options) => {
   const { value, error } = await ipcRenderer.invoke('ryuu', name, options)

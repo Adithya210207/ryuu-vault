@@ -12,7 +12,7 @@ export type Status = 'waiting' | 'downloading' | 'sorting' | 'ready' | 'unsorted
  * `path` is inside the library folder. An own file stays where the user keeps it, and its path is then
  * LINKED followed by its full address on the device. Ryuu only ever reads such a file.
  */
-export type SavedFile = { path: string; mime: string; size: number; hash: string }
+export type SavedFile = { path: string; mime: string; size: number; hash: string; /** Only for a file on the phone, whose name is not sent along. */ ending?: string }
 export const LINKED = 'linked:'
 /** On the laptop: a file that is on the phone, as PHONE, the item's id and the number of the file. */
 export const PHONE = 'phone:'
@@ -20,7 +20,7 @@ export const onThePhone = (item: { files: { path: string }[] }) => !!item.files[
 export const isLinked = (file: { path: string }) => file.path.startsWith(LINKED)
 
 /** Something about AI found in a file. `at` is in seconds. */
-export type AiNote = { kind: 'prompt' | 'tool' | 'feature'; text: string; at?: number; unsure?: boolean }
+export type AiNote = { kind: 'prompt' | 'tool' | 'feature' | 'skill'; text: string; at?: number; unsure?: boolean; /** What a skill is for, and where it can be found. */ use?: string; link?: string }
 
 export type SongChoice = { url: string; title: string; channel: string; seconds: number }
 
@@ -48,10 +48,14 @@ export type Item = {
   /** When its preview picture was made. The picture is kept apart, so a long list stays light. */
   pictured?: number
   private?: boolean
+  /** Stands in for a private file while those are locked: nothing of the real one is in it. */
+  masked?: boolean
   status: Status
   problem?: string
   /** The themes there were when Gemini last chose one, so a file in Other is looked at again when there are new ones. */
   judged?: string
+  /** True once Gemini has looked for AI skills in it; files saved before that existed are looked through later. */
+  skilled?: boolean
   /** How often Gemini's limit stopped this file; the others then go first. */
   tries?: number
   choices?: SongChoice[]
@@ -74,7 +78,7 @@ export type Message = { role: 'user' | 'ryuu'; text: string; items?: string[]; p
 export type Thread = { id: string; title: string; messages: Message[]; updated: number }
 
 /** A new folder or theme whose fitting files still have to be found. `seen` and `was` are what has been done so far. */
-export type Check = { kind: 'folder' | 'theme'; name: string; seen?: string[]; was?: Moved['was'] }
+export type Check = { kind: 'folder' | 'theme'; name: string; songs?: boolean; seen?: string[]; was?: Moved['was'] }
 /** What was moved into it, and where each file was before. */
 export type Moved = { kind: Check['kind']; name: string; was: { id: string; folder: string; theme: string }[] }
 
@@ -82,4 +86,8 @@ export const UNSORTED = 'Unsorted'
 export const FIRST_THEMES = [
   'AI & Tech', 'Design & Art', 'Photography & Video', 'Business & Money', 'Education', 'Health & Fitness', 'Food',
   'Travel', 'Music', 'Comedy & Entertainment', 'Fashion & Beauty', 'Motivation', 'Other',
+]
+/** Songs have themes of their own, which no other file uses. */
+export const FIRST_SONG_THEMES = [
+  'Love Songs', 'Motivational Songs', 'Sad Songs', 'Party & Dance', 'Chill & Lo-fi', 'Devotional Songs', 'Friendship Songs', 'Rap & Hip-Hop', 'Instrumental', 'Other',
 ]

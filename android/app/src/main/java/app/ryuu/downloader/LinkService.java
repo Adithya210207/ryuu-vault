@@ -251,17 +251,17 @@ public class LinkService extends Service {
             say(out, 200, new JSONObject().put("name", name(this)).put("stamp", saved(this).getLong("stamp", 1)).toString());
         } else if (method.equals("POST") && path.equals("/ask")) {
             JSONObject got = new JSONObject(body);
-            JSObject ask = new JSObject().put("what", got.optString("what").equals("cards") ? "cards" : "index");
+            JSObject ask = new JSObject().put("what", got.optString("what").matches("cards|library") ? got.optString("what") : "index");
             if (got.has("ids")) ask.put("ids", got.getJSONArray("ids"));
             say(out, 200, RyuuPlugin.askPage(this, ask));
         } else if (path.matches("/file/[\\w-]{1,64}/\\d{1,3}")) {
-            file(path, headers.get("range"), out);
+            file(path, headers.get("range"), headers.containsKey("x-original"), out);
         } else {
             say(out, 404, "{}");
         }
     }
 
-    private void file(String path, String range, OutputStream out) throws Exception {
+    private void file(String path, String range, boolean original, OutputStream out) throws Exception {
         String[] known = OPENED.get(path);
         if (known == null) {
             String[] parts = path.split("/");
@@ -274,8 +274,8 @@ public class LinkService extends Service {
         }
         File file = RyuuPlugin.readable(known[0]);
         if (!file.isFile()) { say(out, 404, "{}"); return; }
-        if (known[1].matches("image/hei[cf]")) {
-            // Windows cannot show this kind of photo.
+        if (!original && known[1].matches("image/hei[cf]")) {
+            // Windows cannot show this kind of photo. A backup still gets the real one.
             byte[] picture = RyuuPlugin.small(file, 2560);
             head(out, 200, "image/jpeg", picture.length, "");
             out.write(picture);

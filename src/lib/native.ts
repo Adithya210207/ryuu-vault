@@ -7,6 +7,7 @@
 import { App } from '@capacitor/app'
 import { Clipboard } from '@capacitor/clipboard'
 import { Capacitor, registerPlugin } from '@capacitor/core'
+import type { PlayState } from './player'
 
 /**
  * A finished download waiting to be placed, or a file of the user's own. `linked` is where an own file already is;
@@ -14,7 +15,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
  */
 export type Loose = { temp: string; linked?: string; name: string; mime: string; size: number; hash: string }
 /** A question from the user's laptop, answered with `answer`. */
-export type Ask = { id: string; what: 'index' | 'cards' | 'file'; ids?: string[]; n?: number }
+export type Ask = { id: string; what: 'index' | 'cards' | 'library' | 'file'; ids?: string[]; n?: number }
 export type Shared = { text?: string; files?: Loose[]; ask?: Ask }
 export type Frame = { at: number; data: string }
 
@@ -75,6 +76,19 @@ export type Native = {
   /** Android: keep working while another app is in front. */
   busy(o: { text: string }): Promise<void>
 
+  /** Android: whether this phone has a fingerprint, face or screen lock to ask for. */
+  lockReady(): Promise<{ ready: boolean }>
+  unlock(o: { title: string }): Promise<{ ok: boolean }>
+
+  // ---- playing songs, on the phone: Android's own player, which goes on with the screen off
+  playSongs(o: { songs: { id: string; path: string; title: string; artist: string }[]; index: number; shuffle: boolean; loop: string }): Promise<unknown>
+  playAct(o: { what: string; value?: unknown }): Promise<unknown>
+  playState(): Promise<PlayState>
+  playMoved(o: { id: string; path: string; title: string; artist: string }): Promise<unknown>
+  playDropped(o: { id: string }): Promise<unknown>
+  /** The picture for the lock screen, as base64 jpeg. */
+  playPicture(o: { id: string; data: string }): Promise<void>
+
   // ---- the Wi-Fi link, on the phone: lets a connected laptop look at this library
   hostInfo(): Promise<{ on: boolean; address: string; laptops: { id: string; name: string }[] }>
   hostOn(o: { on: boolean }): Promise<void>
@@ -96,11 +110,20 @@ export type Native = {
   linkAccept(o: { yes: boolean }): Promise<void>
   unlink(): Promise<void>
   phoneHello(): Promise<{ near: boolean; stamp?: number; problem?: string }>
-  phoneAsk(o: { what: 'index' | 'cards'; ids?: string[] }): Promise<{ body: string }>
+  phoneAsk(o: { what: 'index' | 'cards' | 'library'; ids?: string[] }): Promise<{ body: string }>
+  /** Where the phone's backup is kept on this PC, and the free space there. */
+  backupInfo(): Promise<{ folder: string; free: number }>
+  backupChoose(): Promise<{ folder: string }>
+  backupShow(): Promise<void>
+  /** Makes sure one file of the phone is in the backup at `to`: renamed from `old` when it is there, fetched otherwise. */
+  backupFile(o: { from: string; to: string; old?: string; size: number }): Promise<void>
+  /** What Ryuu knows about the files, next to them. */
+  backupLibrary(o: { data: string }): Promise<void>
 
   addListener(event: 'progress', got: (e: { job: string; percent: number }) => void): unknown
   /** Something new can be taken. */
   addListener(event: 'shared', got: () => void): unknown
+  addListener(event: 'player', got: (e: PlayState & { problem?: string }) => void): unknown
   /** The time given to wakeAt has come. */
   addListener(event: 'wake', got: () => void): unknown
 }
@@ -146,7 +169,10 @@ export async function writeClipboard(text: string) {
   else await navigator.clipboard.writeText(text)
 }
 
+/** Something that the back button ends first, such as choosing files. */
+let before: (() => void) | undefined
+export const backFirst = (work?: () => void) => { before = work }
 /** Android back button: leave full screen, go back a screen, or leave the app from the first one. */
 export function onBackButton() {
-  if (onPhone) void App.addListener('backButton', () => { if (document.fullscreenElement) void document.exitFullscreen(); else if (location.hash.length > 2) history.back(); else void App.minimizeApp() })
+  if (onPhone) void App.addListener('backButton', () => { if (document.fullscreenElement) void document.exitFullscreen(); else if (before) before(); else if (location.hash.length > 2) history.back(); else void App.minimizeApp() })
 }

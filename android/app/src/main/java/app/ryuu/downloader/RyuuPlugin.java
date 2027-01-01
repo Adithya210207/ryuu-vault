@@ -22,8 +22,12 @@ import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
+import android.view.View;
 import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
+import androidx.annotation.NonNull;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.Bridge;
@@ -98,6 +102,7 @@ public class RyuuPlugin extends Plugin {
         Headless.stop();
         synchronized (WAITING) { for (Asked one : ASKED.values()) WAITING.add(new JSObject().put("ask", one.ask)); }
         LinkService.start(getContext());
+        main.post(() -> music = new Music(getContext(), (state) -> notifyListeners("player", state)));
     }
 
     void loadFor(Headless page) {
@@ -115,6 +120,7 @@ public class RyuuPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         if (open == this) open = null;
+        if (music != null) music.leave();
     }
 
     @Override
@@ -131,7 +137,7 @@ public class RyuuPlugin extends Plugin {
     static void receive(Context context, JSObject shared) {
         synchronized (WAITING) { WAITING.add(shared); }
         RyuuPlugin page = open;
-        if (page != null) page.tell("shared", new JSObject());
+        if (page != null) { page.awaken(); page.tell("shared", new JSObject()); }
         else Headless.start(context, "shared");
     }
 
@@ -143,6 +149,69 @@ public class RyuuPlugin extends Plugin {
             WAITING.clear();
         }
         call.resolve(new JSObject().put("shared", all));
+    }
+
+    // ---- the lock on private files
+
+    /** Fingerprint or face, or the screen lock for a phone without them. */
+    private static final int OWNER = BiometricManager.Authenticators.BIOMETRIC_WEAK | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+
+    @PluginMethod
+    public void lockReady(PluginCall call) {
+        call.resolve(new JSObject().put("ready", BiometricManager.from(getContext()).canAuthenticate(OWNER) == BiometricManager.BIOMETRIC_SUCCESS));
+    }
+
+    @PluginMethod
+    public void unlock(PluginCall call) {
+        if (getActivity() == null) { call.reject("Open Ryuu Vault first."); return; }
+        getActivity().runOnUiThread(() -> new BiometricPrompt(getActivity(), ContextCompat.getMainExecutor(getContext()), new BiometricPrompt.AuthenticationCallback() {
+            @Override
+            public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) { call.resolve(new JSObject().put("ok", true)); }
+            @Override
+            public void onAuthenticationError(int code, @NonNull CharSequence message) { call.resolve(new JSObject().put("ok", false)); }
+        }).authenticate(new BiometricPrompt.PromptInfo.Builder().setTitle(call.getString("title", "Ryuu Vault")).setAllowedAuthenticators(OWNER).setConfirmationRequired(false).build()));
+    }
+
+    // ---- playing songs
+
+    private Music music;
+
+    private interface Play { void with(Music music) throws Exception; }
+    private void onMusic(PluginCall call, Play play) {
+        main.post(() -> {
+            try {
+                if (music != null) play.with(music);
+                if (music != null) call.resolve(music.state()); else call.resolve();
+            } catch (Exception e) {
+                call.reject(e.getMessage() == null ? "That song could not be played." : e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void playSongs(PluginCall call) {
+        onMusic(call, (m) -> m.play(call.getArray("songs"), call.getInt("index", 0), Boolean.TRUE.equals(call.getBoolean("shuffle", false)), call.getString("loop", "off")));
+    }
+
+    @PluginMethod
+    public void playAct(PluginCall call) { onMusic(call, (m) -> m.act(call.getString("what", ""), call.getData())); }
+
+    @PluginMethod
+    public void playState(PluginCall call) { onMusic(call, (m) -> {}); }
+
+    @PluginMethod
+    public void playMoved(PluginCall call) { onMusic(call, (m) -> m.moved(call.getData())); }
+
+    @PluginMethod
+    public void playDropped(PluginCall call) { onMusic(call, (m) -> m.dropped(call.getString("id", ""))); }
+
+    /** The picture for the lock screen. */
+    @PluginMethod
+    public void playPicture(PluginCall call) {
+        work(call, () -> {
+            Music.keepPicture(getContext(), call.getString("id", ""), call.getString("data", ""));
+            call.resolve();
+        });
     }
 
     // ---- questions from the user's laptop
@@ -164,7 +233,7 @@ public class RyuuPlugin extends Plugin {
         lastAsked = System.currentTimeMillis();
         try {
             receive(context, new JSObject().put("ask", ask));
-            return one.answer.get(40, TimeUnit.SECONDS);
+            return one.answer.get(20, TimeUnit.SECONDS);
         } finally {
             ASKED.remove(id);
         }
@@ -220,10 +289,38 @@ public class RyuuPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Work is going on in the page, so it must not fall asleep. */
+    private volatile boolean working;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable rest = () -> {
+        if (headless != null || getBridge().getApp().isActive()) return;
+        if (working || !ASKED.isEmpty()) awaken();
+        else getBridge().getWebView().dispatchWindowVisibilityChanged(View.GONE);
+    };
+
+    /**
+     * Android stops the page of an app that has been in the background for five minutes: nothing in it runs any more,
+     * and whoever asks it something waits for ever. Telling the page that it can be seen keeps it going; a minute after
+     * the last reason for it, it may rest again.
+     */
+    private void awaken() {
+        if (headless != null) return;
+        main.post(() -> {
+            if (getBridge().getApp().isActive()) return;
+            getBridge().getWebView().dispatchWindowVisibilityChanged(View.VISIBLE);
+            main.removeCallbacks(rest);
+            main.postDelayed(rest, 60_000);
+        });
+    }
+
+    /** The app was put away in the middle of saving or sorting. */
+    @Override
+    protected void handleOnStop() { if (working) main.postDelayed(this::awaken, 1000); }
+
     /** The time to go on with waiting files has come. */
     static void wake(Context context) {
         RyuuPlugin page = open;
-        if (page != null) page.tell("wake", new JSObject());
+        if (page != null) { page.awaken(); page.tell("wake", new JSObject()); }
         else Headless.start(context, "wake");
     }
 
@@ -817,6 +914,7 @@ public class RyuuPlugin extends Plugin {
     @PluginMethod
     public void busy(PluginCall call) {
         String text = call.getString("text", "");
+        working = !text.isEmpty();
         if (!text.isEmpty()) WorkService.show(getContext(), text, headless == null && getBridge().getApp().isActive());
         else if (headless == null) {
             getContext().stopService(new Intent(getContext(), WorkService.class));

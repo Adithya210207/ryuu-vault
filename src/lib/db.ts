@@ -9,7 +9,8 @@ function open(): Promise<IDBDatabase> {
   opening ??= new Promise((resolve, reject) => {
     const req = indexedDB.open('ryuu-downloader', 3)
     req.onupgradeneeded = () => STORES.filter((s) => !req.result.objectStoreNames.contains(s)).forEach((s) => req.result.createObjectStore(s))
-    req.onsuccess = () => resolve(req.result)
+    // A newer page may have to change the library's form; an old one must not be in its way.
+    req.onsuccess = () => { req.result.onversionchange = () => { req.result.close(); opening = undefined }; resolve(req.result) }
     req.onerror = () => { opening = undefined; reject(req.error) }
   })
   return opening

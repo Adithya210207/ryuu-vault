@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 import { db } from './db'
 import { GeminiProblem, reply, widen, type Turn } from './gemini'
 import { makeDoc, search, wordsOf, type Doc } from './search'
-import { addTag, everything, getState, itemOf, rename, setTheme } from './store'
+import { addTag, everything, getState, itemOf, rename, setTheme, themesFor } from './store'
 import type { Item, Message, Proposal, Texts, Thread } from './types'
 
 let threads: Thread[] = []
@@ -73,7 +73,7 @@ function card(n: number, item: Item, texts: Texts | undefined, words: string[]) 
   return [
     `[${n}] ${item.title}`, `Folder: ${item.folder} / ${item.theme}. Saved ${new Date(item.added).toDateString()}.${item.creator ? ` By ${item.creator}.` : ''}`,
     item.summary && `Summary: ${item.summary}`, item.tags.length && `Tags: ${item.tags.join(', ')}`,
-    item.notes.length && `AI notes: ${item.notes.map((x) => `${x.kind}: ${x.text}${x.at !== undefined ? ` (at ${x.at}s)` : ''}${x.unsure ? ' (unsure)' : ''}`).join(' | ').slice(0, 3000)}`,
+    item.notes.length && `AI notes: ${item.notes.map((x) => `${x.kind}: ${x.text}${x.use ? ` (${x.use})` : ''}${x.link ? ` ${x.link}` : ''}${x.at !== undefined ? ` (at ${x.at}s)` : ''}${x.unsure ? ' (unsure)' : ''}`).join(' | ').slice(0, 3000)}`,
     texts?.caption && `Caption: ${excerpt(texts.caption, words, 500)}`, texts?.onScreen && `On screen: ${excerpt(texts.onScreen, words, 500)}`,
     texts?.transcript && `Speech: ${excerpt(texts.transcript, words, long)}`,
   ].filter(Boolean).join('\n')
@@ -98,11 +98,11 @@ export async function answer(turns: Turn[]): Promise<Omit<Message, 'role' | 'at'
     const counts = new Map<string, number>()
     for (const { item } of open) counts.set(`${item.folder} / ${item.theme}`, (counts.get(`${item.folder} / ${item.theme}`) ?? 0) + 1)
     const cards = [`Whole library: ${open.length} files. ${[...counts].map(([k, n]) => `${k}: ${n}`).join('; ')}`, ...ids.map((id, i) => card(i + 1, made.get(id)!.item, made.get(id)!.texts, words))]
-    const got = await reply(turns, cards, getState().themes)
+    const got = await reply(turns, cards, getState().themes, getState().songThemes)
     const pick = (n: number) => ids[n - 1] as string | undefined
     const proposals = got.changes.flatMap((c): Proposal[] => {
       const itemId = pick(c.file)
-      const value = c.type === 'theme' ? getState().themes.find((t) => t.toLowerCase() === c.value.trim().toLowerCase()) : c.value.trim()
+      const value = c.type === 'theme' ? themesFor(itemId ? made.get(itemId)!.item.folder : '').find((t) => t.toLowerCase() === c.value.trim().toLowerCase()) : c.value.trim()
       // What is on the phone is changed on the phone.
       return itemId && itemOf(itemId) && value ? [{ type: c.type, itemId, value, state: 'asked' }] : []
     })

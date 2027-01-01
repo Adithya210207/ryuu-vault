@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { isSong } from '../lib/albums'
 import { quickSearch } from '../lib/chat'
-import { addFolder, allFolders, answerSuggestion, removeFolder, renameFolder, useEverything, useStore } from '../lib/store'
-import { FILES } from '../lib/sources'
+import { addFolder, allFolders, answerSuggestion, removeFolder, renameFolder, starOf, useEverything, useStore } from '../lib/store'
+import { FILES, SONGS } from '../lib/sources'
 import { UNSORTED, type Item } from '../lib/types'
-import { clock, Confirm, count, Empty, folderHash, go, Grid, Moves, PasteBar, Picture, Top } from './bits'
+import { Albums } from './Albums'
+import { clock, Confirm, count, Empty, folderHash, go, Grid, Moves, NameForm, PasteBar, Places, Top } from './bits'
+import { Files } from './Files'
 import { Icon } from './Icon'
+import { PlayAll } from './Player'
 
 type Branch = { folder: string; items: Item[]; themes: { theme: string; items: Item[] }[] }
 
@@ -25,30 +29,6 @@ function grow(items: Item[], order: string[]): Branch[] {
   }))
 }
 
-/** A folder with its newest files looking out over the front. Files without a picture show as paper. */
-function Fold({ items }: { items: Item[] }) {
-  const shown = [...items].sort((a, b) => Number(!!b.pictured) - Number(!!a.pictured) || b.added - a.added).slice(0, 2)
-  return <span className="fold">{shown.map((i) => <span className="sheet" key={i.id}><Picture item={i} /></span>)}<span className="front" /></span>
-}
-
-/** One level of the library: sources on the first page, themes inside a source. */
-const Places = ({ places, children }: { places: { name: string; items: Item[]; href: string }[]; children?: ReactNode }) => (
-  <ul className="places">{places.map((p) => <li key={p.name}><a href={p.href}><Fold items={p.items} /><b>{p.name}</b><small>{p.items.length ? count(p.items.length, 'file') : 'Empty'}</small></a></li>)}{children}</ul>
-)
-
-/** A name typed in place, with whatever is wrong with it said underneath. */
-function NameForm({ first = '', action, label, onSave, onClose }: { first?: string; action: string; label: string; onSave: (name: string) => Promise<string | undefined>; onClose: (saved?: string) => void }) {
-  const [name, setName] = useState(first)
-  const [problem, setProblem] = useState('')
-  return (
-    <form className="name-form" onSubmit={(e) => { e.preventDefault(); void onSave(name).then((p) => { if (p) setProblem(p); else onClose(name) }) }}>
-      <div className="row"><input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={label} aria-label={label} maxLength={40} autoFocus />
-        <button className="pill solid" disabled={!name.trim()}>{action}</button><button type="button" className="pill" onClick={() => onClose()}>Cancel</button></div>
-      {problem && <p className="bad" role="alert">{problem}</p>}
-    </form>
-  )
-}
-
 function Suggestions() {
   const { items } = useStore()
   const wishes = new Map<string, Item[]>()
@@ -62,9 +42,9 @@ function Suggestions() {
 }
 
 export function Home() {
-  const { items, themes, folders, keySaved, refresh } = useEverything()
+  const { items, themes, songThemes, folders, keySaved, refresh } = useEverything()
   const [naming, setNaming] = useState(false)
-  const branches = useMemo(() => grow(items, themes), [items, themes])
+  const branches = useMemo(() => grow(items, [...themes, ...songThemes]), [items, themes, songThemes])
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<Item[]>()
   useEffect(() => {
@@ -89,7 +69,7 @@ export function Home() {
       {files > 0 ? <label className="search"><Icon name="search" /><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your files" aria-label="Search your files" /></label>
         : !active.length && <p className="hint">Paste a link above, or use Share in any app and choose Ryuu Vault. The plus button adds files from this device.{!keySaved && <> Files are sorted and summarised once you <a className="link" href="#/settings">add your Google AI Studio key</a>.</>}</p>}
       {found && files > 0 ? <section><h2>{found.length ? count(found.length, 'result') : 'No file matches those words'}</h2>
-        {found.length ? <Grid items={found} where /> : <p className="hint">Try other words, or describe the file in <a className="link" href="#/chat">Chat</a>.</p>}</section>
+        {found.length ? <Files items={found} where tools={false} /> : <p className="hint">Try other words, or describe the file in <a className="link" href="#/chat">Chat</a>.</p>}</section>
         : <>{naming && <NameForm label="Folder name" action="Create" onSave={addFolder} onClose={() => setNaming(false)} />}
           <Places places={places}><li><button onClick={() => setNaming(true)}><span className="fold new"><Icon name="plus" size={28} /></span><b>New folder</b></button></li></Places></>}
     </>
@@ -97,12 +77,13 @@ export function Home() {
 }
 
 export function Folder({ folder, theme }: { folder: string; theme?: string }) {
-  const { items, themes, folders } = useEverything()
+  const { items, themes, songThemes, folders } = useEverything()
   const [naming, setNaming] = useState(false)
   const [asking, setAsking] = useState(false)
   const own = !theme && folders.includes(folder)
+  const music = folder === SONGS || folder === 'Audio'
   const inside = items.filter((i) => i.folder === folder && i.files.length && (!theme || i.theme === theme))
-  const branch = grow(items, themes).find((b) => b.folder === folder)
+  const branch = grow(items, folder === SONGS ? songThemes : themes).find((b) => b.folder === folder)
   return (
     <>
       <Top title={theme ?? folder} back>
@@ -112,9 +93,12 @@ export function Folder({ folder, theme }: { folder: string; theme?: string }) {
       {naming && <NameForm first={folder} label="Folder name" action="Rename" onSave={(name) => renameFolder(folder, name)} onClose={(name) => { setNaming(false); if (name) go('#/') }} />}
       {asking && <Confirm title={`Remove ${folder}?`} text="The folder is empty, so no file is affected." yes="Remove folder" onYes={() => { void removeFolder(folder); go('#/') }} onClose={() => setAsking(false)} />}
       {theme && <p className="crumbs"><a href="#/">Library</a> › <a href={folderHash(folder)}>{folder}</a> › {theme}</p>}
+      {music && inside.some(isSong) && <PlayAll items={inside.filter(isSong)} />}
+      {music && !theme && <Albums folder={folder} />}
+      {music && !theme && inside.length > 0 && <h2>Themes</h2>}
       {!inside.length ? <Empty icon="folder" title="Nothing here yet"><p>{own ? `Open any file and choose “${folder}” under Folder to move it here.` : folder === FILES ? 'Files you add from this device go here by themselves.' : 'Links you save from here go in by themselves.'}</p></Empty>
-        : theme ? <Grid items={inside} />
-        : <Places places={branch!.themes.map((t) => ({ name: t.theme, items: t.items, href: folderHash(folder, t.theme) }))} />}
+        : theme ? <Files key={`${folder}/${theme}`} items={inside} />
+        : <Places places={branch!.themes.map((t) => ({ name: t.theme, items: t.items, href: folderHash(folder, t.theme), star: starOf(folder, t.theme) }))} />}
     </>
   )
 }
