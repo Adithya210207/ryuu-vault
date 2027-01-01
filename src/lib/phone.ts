@@ -7,7 +7,7 @@ import { albumsReady, bringAlbums, getAlbums, type Album } from './albums'
 import { db } from './db'
 import { placeFor, safeName } from './names'
 import { native, onPhone, type Ask } from './native'
-import { getState, setPhone, takeBack, whenAsked } from './store'
+import { getState, say, setPhone, sortAll, takeBack, whenAsked } from './store'
 import { PHONE, type Item, type Texts } from './types'
 
 // ---- on the phone
@@ -44,10 +44,22 @@ whenAsked(async (ask) => native.answer({ id: ask.id, body: JSON.stringify(await 
 
 const BATCH = 50
 let syncing = false
+let running: Promise<void> | undefined
 
 /** Quietly does nothing when no phone is connected or it is out of reach. */
-export async function syncPhone() {
-  if (onPhone || syncing) return
+/** One at a time; who asks meanwhile waits for the one that is running. */
+export const syncPhone = () => (running ??= sync().finally(() => { running = undefined }))
+/** For the Refresh button: asks the phone for everything that changed, now. Says how it went. */
+export async function refresh() {
+  await running
+  await db.put('misc', 'phoneStamp', undefined)
+  await syncPhone()
+  void sortAll()
+  const { link } = getState()
+  say(!link ? 'Everything is up to date.' : link.near ? `Up to date with ${link.name}.` : link.problem ?? `${link.name} was not found. Open Ryuu on it, with both on the same Wi-Fi.`)
+}
+async function sync() {
+  if (onPhone) return
   syncing = true
   try {
     const { phone: name } = await native.linked()

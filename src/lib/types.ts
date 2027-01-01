@@ -56,8 +56,8 @@ export type Item = {
   problem?: string
   /** The themes there were when Gemini last chose one, so a file in Other is looked at again when there are new ones. */
   judged?: string
-  /** True once Gemini has looked for AI skills in it; files saved before that existed are looked through later. */
-  skilled?: boolean
+  /** True once its text was looked through for AI notes a second time, or needs no second look. */
+  noted?: boolean
   /** How carefully it was read: see READING. Missing for files read before that was counted. */
   read?: number
   /** The user wants it read again, with what they said is wrong; empty when they gave no reason. */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { checkKey, CHOICES, nameLimit, standing, watchUsage, type Standing } from '../lib/gemini'
+import { checkKey, CHOICES, standing, watchUsage, type Standing } from '../lib/gemini'
 import { native, onPhone } from '../lib/native'
 import { SONGS } from '../lib/sources'
 import { restore } from '../lib/phone'
@@ -10,19 +10,7 @@ import { DoorSettings } from './Door'
 import { Icon } from './Icon'
 import { LaptopLink, PhoneLink } from './Link'
 
-/** Google has no way for an app to ask for the limit, so the user can copy it from Google's page. */
-function Name({ of, limit }: { of: Standing; limit?: number }) {
-  const [text, setText] = useState<string>()
-  if (text === undefined) return <button className="link" onClick={() => setText(limit ? String(limit) : '')}>{limit ? 'Change' : 'Enter my limit'}</button>
-  const n = Number(text)
-  return (
-    <form className="name-limit" onSubmit={(e) => { e.preventDefault(); void nameLimit(of.id, n); setText(undefined) }}>
-      <input className="field" inputMode="numeric" value={text} onChange={(e) => setText(e.target.value.replace(/\D/g, '').slice(0, 7))} placeholder="Per day" aria-label={`Requests per day for ${of.name}`} autoFocus /><button className="pill solid" disabled={!n}>Save</button>
-    </form>
-  )
-}
-
-/** What is left today. Google only names the limit when it is reached, so before that there is only a count. */
+/** What is left today. Google only names the limit when it is reached; before that, it is an estimate and says so. */
 function Left() {
   const { model, refresh } = useStore()
   const [all, setAll] = useState<Standing[]>([])
@@ -33,13 +21,13 @@ function Left() {
     const stop = watchUsage(read)
     return () => { clearInterval(timer); stop() }
   }, [model, refresh])
-  /** Large: the share that is left. Below it: the count it comes from. A percentage is only shown for a limit Google has named. */
-  const big = (s: Standing) => (s.left === undefined ? (s.used ? `${s.used} used` : 'Not used yet') : `${s.left && s.limit ? Math.max(1, Math.floor((100 * s.left) / s.limit)) : 0}% left`)
-  const below = (s: Standing) => (s.left === undefined ? '' : `${s.limit === undefined ? 'Used up' : `${s.left} of ${s.limit}`}${s.back ? `, back after ${clock(s.back)}` : ''}`)
+  /** Large: the share that is left. Below it: the count it comes from. */
+  const big = (s: Standing) => (s.left === undefined ? (s.used ? `${s.used} used` : 'Not used yet') : `${s.about ? 'About ' : ''}${s.left && s.limit ? Math.max(1, Math.floor((100 * s.left) / s.limit)) : 0}% left`)
+  const below = (s: Standing) => (s.left === undefined ? 'You have more than the usual limit' : `${s.limit === undefined ? 'Used up' : `${s.left} of ${s.limit}`}${s.back ? `, back after ${clock(s.back)}` : ''}`)
   return (
     <div className="left"><b>Limit today</b>
-      <dl>{all.map((s) => <div key={s.id}><dt>{s.name}</dt><dd><b>{big(s)}</b><small>{below(s)} <Name of={s} limit={s.limit} /></small></dd></div>)}</dl>
-      <small>{all.some((s) => s.limit === undefined) && <>Google does not tell apps your limit. To see how much is left, <a className="link" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">open your limits at Google</a>, look for RPD (requests per day) next to the model, and enter that number here. </>}A video or recording usually takes two, any other file one. Your phone and laptop share the limit, but each counts only its own.</small>
+      <dl>{all.map((s) => <div key={s.id}><dt>{s.name}</dt><dd><b>{big(s)}</b><small>{below(s)}</small></dd></div>)}</dl>
+      <small>{all.some((s) => s.about) && 'This is an estimate: Google does not tell apps your limit, so Ryuu goes by the usual one for a free account. It becomes exact the first time your limit runs out. '}A video or recording usually takes two, any other file one. Your phone and laptop share the limit, but each counts only its own. <a className="link" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">See the exact number at Google</a></small>
     </div>
   )
 }
@@ -104,7 +92,7 @@ function Updates() {
   const u = useUpdates()
   return (
     <section className="panel"><h2>Updates</h2>
-      <div className="setting"><span><b>Ryuu Downloader &amp; Organizer</b><small>Version {u.version}</small></span><button className="pill" disabled={!!u.working} onClick={() => void checkForUpdate()}>Check for updates</button></div>
+      <div className="setting"><span><b>Ryuu Vault</b><small>Version {u.version}</small></span><button className="pill" disabled={!!u.working} onClick={() => void checkForUpdate()}>Check for updates</button></div>
       {u.checked && <p className="hint" role="status">{u.checked}</p>}
       {u.update && <div className="notice"><div><b>Version {u.update.version} is ready</b>{u.update.news && <p className="news">{u.update.news}</p>}</div>
         <button className="pill solid" disabled={!!u.working} onClick={() => void installUpdate()}>{u.working === 'install' ? `Downloading ${u.percent ?? 0}%` : 'Update'}</button></div>}

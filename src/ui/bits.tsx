@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { db } from '../lib/db'
-import { native, readClipboard } from '../lib/native'
+import { native, onPhone, readClipboard } from '../lib/native'
+import { refresh } from '../lib/phone'
 import { findLinks } from '../lib/sources'
 import { addOwn, closeMoved, save, say, setStarred, undoMoved, useProgress, useStore } from '../lib/store'
 import { onThePhone, type Item, type Kind } from '../lib/types'
@@ -170,9 +171,15 @@ export function Confirm({ title, text, yes, no = 'Cancel', calm, onYes, onClose 
   )
 }
 
+/** On the laptop: everything that changed on the phone, now. */
+function Refresh() {
+  const [busy, setBusy] = useState(false)
+  return <button className={`icon-btn${busy ? ' turning' : ''}`} aria-label="Refresh" title="Refresh" disabled={busy} onClick={() => { setBusy(true); void refresh().finally(() => setBusy(false)) }}><Icon name="refresh" /></button>
+}
+
 export const Top = ({ title, note, back, children }: { title: string; note?: string; back?: boolean; children?: ReactNode }) => (
   <header className="top">{back && <button className="icon-btn" aria-label="Back" onClick={() => (history.length > 1 ? history.back() : go('#/'))}><Icon name="back" /></button>}
-    <div className="top-text"><h1>{title}</h1>{note && <p>{note}</p>}</div>{children}</header>
+    <div className="top-text"><h1>{title}</h1>{note && <p>{note}</p>}</div>{children}{!onPhone && <Refresh />}</header>
 )
 
 /** A folder with its newest files looking out over the front. Files without a picture show as paper. */

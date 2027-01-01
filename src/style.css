@@ -187,6 +187,5 @@ main.is-chat { padding: 0; height: calc(100dvh - var(--tabs)); grid-template-row
 .door { min-height: 100dvh; align-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; } .door img { width: 92px; height: 92px; border-radius: 26px; box-shadow: var(--lift); } .door form { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; max-width: 360px; } .door .big { margin-top: 8px; }
 
 .again { display: grid; gap: 10px; }
-.left button.link { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
-.name-limit { display: flex; gap: 8px; margin-top: 6px; }
-.name-limit .field { min-width: 0; width: 7em; }
+.turning .icon { animation: turn 0.9s linear infinite; }
+@keyframes turn { to { rotate: 360deg; } }

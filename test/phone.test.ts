@@ -23,7 +23,7 @@ vi.mock('../src/lib/native', () => ({ onPhone: false, inBackground: false, nativ
   backupLibrary: async ({ data }: { data: string }) => { world.json = data },
   read: async () => { if (!world.json) throw new Error('no'); return { data: btoa(String.fromCharCode(...new TextEncoder().encode(world.json))) } },
   missing: async ({ paths }: { paths: string[] }) => ({ paths: paths.filter((p) => !world.pc.has(p)) }),
-  frames: async () => ({ frames: [] }),
+  frames: async () => ({ frames: [] }), wakeAt: async () => {}, finished: async () => {}, busy: async () => {}, take: async () => ({ shared: [] }),
 } }))
 const phone = await import('../src/lib/phone')
 const store = await import('../src/lib/store')
@@ -58,6 +58,20 @@ describe('the phone on the laptop', () => {
     expect(store.getState().items).toHaveLength(0)
     expect(store.rename('a', 'Other')).toBeUndefined()
     await store.remove('a')
+    expect(store.everything()).toHaveLength(1)
+  })
+  it('brings over what changed at once with Refresh, and says when the phone is away', async () => {
+    world.there = [item('a')]
+    await phone.syncPhone()
+    // Even when the phone's stamp looks the same, and while a round is already running.
+    world.there = [item('a', { title: 'With a skill', changed: 5, notes: [{ kind: 'skill', text: 'Word-Garden' }] })]
+    void phone.syncPhone()
+    await phone.refresh()
+    expect(store.everything()[0]).toMatchObject({ title: 'With a skill', notes: [{ text: 'Word-Garden' }] })
+    expect(store.getState().message?.text).toBe('Up to date with S25.')
+    world.near = false
+    await phone.refresh()
+    expect(store.getState().message?.text).toMatch(/S25 was not found.*same Wi-Fi/)
     expect(store.everything()).toHaveLength(1)
   })
   it('hides where files are kept when the phone answers', async () => {

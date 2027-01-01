@@ -2,11 +2,12 @@
 import { useSyncExternalStore } from 'react'
 import { db } from './db'
 import { explain, fetchList, fetchMedia, fetchSong, findSong, look, type Preview, type SongList } from './engine'
-import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, readFile, rehome, skillsIn, STAY, transcribe, type Input, type Reading } from './gemini'
+import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, notesIn, readFile, rehome, STAY, transcribe, type Input, type Reading } from './gemini'
 import { brokenOff, placeFor, safeName, usefulName } from './names'
+import { joinNotes, looksMissed, withProjects } from './notes'
 import { inBackground, native, onPhone, type Ask, type Loose, type Shared } from './native'
 import { FILES, findLinks, isSound, MAIN_FOLDERS, OLD_FOLDERS, SONGS, readLink, type Link } from './sources'
-import { FAVOURITES, FIRST_SONG_THEMES, FIRST_THEMES, isLinked, UNSORTED, type Check, type Item, type Kind, type Moved, type SavedFile, type SongChoice, type Texts, type Want } from './types'
+import { FAVOURITES, FIRST_SONG_THEMES, FIRST_THEMES, isLinked, UNSORTED, type AiNote, type Check, type Item, type Kind, type Moved, type SavedFile, type SongChoice, type Texts, type Want } from './types'
 
 type State = {
   ready: boolean; items: Item[]; themes: string[]
@@ -417,8 +418,11 @@ async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speec
 }
 
 /** Only a whole web address is worth keeping. */
-/** An address is often shown without its https://. */
-const goodLink = (link?: string) => { try { const url = new URL(link!.trim().replace(/^(http:\/\/|(?!https:\/\/))/i, 'https://')); return url.protocol === 'https:' && url.hostname.includes('.') ? url.href : undefined } catch { return undefined } }
+const AI_THEME = 'AI & Tech'
+/** What can be added to an AI is looked for under AI, unless the user chose a theme or has one of their own for it. */
+const themeWith = (theme: string, notes: AiNote[], placed?: boolean) =>
+  !placed && notes.some((n) => n.kind === 'skill') && FIRST_THEMES.includes(theme) && state.themes.includes(AI_THEME) ? AI_THEME : theme
+const wordsOf = (item: Item, t?: Texts) => [item.title, item.summary, t?.caption, t?.transcript, t?.onScreen].filter(Boolean).join('\n')
 
 /** `again` is for a file that was read before: it stays as it is until the new reading is there. */
 async function sortItem(item: Item, again = false) {
@@ -433,7 +437,9 @@ async function sortItem(item: Item, again = false) {
   mayRead(item.id)
   const now = itemOf(item.id)!
   await db.put('texts', item.id, { ...texts, parts: undefined, transcript: speech ?? texts.transcript, onScreen: got.onScreen } satisfies Texts)
-  const listed = state.themes.find((t) => same(t, got.theme)) ?? 'Other'
+  const words = [got.summary, texts.caption, speech ?? texts.transcript, got.onScreen].join('\n')
+  const notes = withProjects(joinNotes([], got.notes), words, got.summary)
+  const listed = themeWith(state.themes.find((t) => same(t, got.theme)) ?? 'Other', notes)
   // A theme the user picked while Gemini was reading wins.
   const theme = now.theme === UNSORTED || (now.again !== undefined && !now.placed && listed !== 'Other') ? listed : now.theme
   const wish = safeName(got.newTheme ?? '', 40)
@@ -443,7 +449,7 @@ async function sortItem(item: Item, again = false) {
     ...(folder ? { folder } : {}), status: 'ready', problem: undefined, tries: undefined, again: undefined, read: READING, judged, summary: got.summary.trim(),
     // The user may have added tags of their own, so those from before stay.
     tags: [...new Set([...got.tags.map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 10), ...(again ? now.tags : [])])],
-    skilled: true, notes: got.notes.map(({ seconds, use, link, ...n }) => ({ ...n, at: seconds, ...(n.kind === 'skill' ? { use: use?.trim() || undefined, link: goodLink(link) } : {}) })),
+    notes, noted: !looksMissed(notes, words),
     suggested: listed === 'Other' && wish && !state.themes.some((t) => same(t, wish)) ? wish : undefined,
   })
 }
@@ -596,11 +602,11 @@ async function findHomes() {
   else if (moved.length) say(`Moved out of Other: ${moved.map((m) => `${m.was.length} to ${m.name}`).join(', ')}.`)
 }
 
-/** Files about AI that were read before Gemini was asked for skills. */
-const unskilled = () => state.items.filter((i) => i.status === 'ready' && !i.skilled && !i.private && i.files.length && !isSong(i) && (i.notes.length > 0 || i.theme === 'AI & Tech'))
+/** Files whose text has not been looked through a second time. */
+const unnoted = () => state.items.filter((i) => i.status === 'ready' && !i.noted && !i.private && i.files.length && !isSong(i))
 /** Files the user wants read again, and recordings from when the caption could end up as the transcript and fewer pictures were looked at. */
 const misread = () => state.items.filter((i) => i.status === 'ready' && !i.private && i.files.length && !isSong(i) && (i.again !== undefined || (i.read !== READING && /^(video|audio)$/.test(i.kind) && (i.seconds ?? 0) <= STRETCH)))
-const unfinished = () => homeless().length + unskilled().length + misread().length
+const unfinished = () => homeless().length + unnoted().length + misread().length
 async function readOld() {
   for (let all = misread(); all.length; all = misread()) {
     const item = all.find((i) => i.again !== undefined) ?? all[0]
@@ -616,22 +622,38 @@ export async function readAgain(id: string, wrong = '') {
   await change(id, { again: wrong.trim().slice(0, 500) })
   void sortAll(true)
 }
+async function keepNotes(id: string, notes: AiNote[], noted: boolean) {
+  const item = itemOf(id)
+  if (!item || item.private || (notes === item.notes && !noted)) return
+  const theme = themeWith(item.theme, notes, item.placed)
+  const more = { notes, noted: noted || undefined }
+  if (theme === item.theme) return change(id, more)
+  // A file that cannot be moved keeps its theme, but not without its notes.
+  try { await arrange(id, theme, item.title, more) } catch { await change(id, more) }
+}
+/** Projects on GitHub in the text of saved files. Needs no Gemini, so it also works without key or limit. */
+async function addProjects() {
+  for (const { id } of unnoted()) {
+    const t = await db.get<Texts>('texts', id)
+    const item = itemOf(id)
+    if (!item) continue
+    const words = wordsOf(item, t)
+    const notes = withProjects(item.notes, words, item.summary)
+    await keepNotes(id, notes, !looksMissed(notes, words))
+  }
+}
 /** Goes by the speech and text that were written down then, so no file is sent again. */
-async function findSkills() {
-  for (let part = unskilled().slice(0, 8); part.length; part = unskilled().slice(0, 8)) {
+async function findNotes() {
+  await addProjects()
+  for (let part = unnoted().slice(0, 8); part.length; part = unnoted().slice(0, 8)) {
     const texts = new Map(await Promise.all(part.map(async (i) => [i.id, await db.get<Texts>('texts', i.id)] as const)))
     const card = (i: Item, n: number) => {
       const t = texts.get(i.id)
       return itemOf(i.id)?.private ? [] : [`[${n + 1}] ${i.title}\n${i.summary}\nCaption: ${(t?.caption ?? '').slice(0, 3000)}\nOn screen: ${(t?.onScreen ?? '').slice(0, 6000)}\nSpeech: ${(t?.transcript ?? '').slice(0, 12_000)}`]
     }
-    let found: Awaited<ReturnType<typeof skillsIn>> = []
-    try { found = await patiently(() => skillsIn(part.flatMap(card))) } catch (e) { if (e instanceof GeminiProblem && e.reason !== 'refused') throw e }
-    for (const [n, { id }] of part.entries()) {
-      const item = itemOf(id)
-      if (!item || item.private) continue
-      const more = found.filter((s) => s.file === n + 1 && s.name.trim() && !item.notes.some((o) => o.kind === 'skill' && same(o.text, s.name.trim())))
-      await change(id, { skilled: true, notes: [...item.notes, ...more.map((s) => ({ kind: 'skill' as const, text: s.name.trim(), use: s.use.trim() || undefined, link: goodLink(s.link) }))] })
-    }
+    let got: Awaited<ReturnType<typeof notesIn>> = []
+    try { got = await patiently(() => notesIn(part.flatMap(card))) } catch (e) { if (e instanceof GeminiProblem && e.reason !== 'refused') throw e }
+    for (const [n, { id }] of part.entries()) await keepNotes(id, joinNotes(itemOf(id)?.notes ?? [], got.filter((f) => f.file === n + 1).flatMap((f) => f.notes)), true)
   }
 }
 
@@ -652,7 +674,7 @@ export async function runChecks() {
       await keepChecks(checks.slice(1))
     }
     await findHomes()
-    do { await readOld(); await findSkills() } while (misread().length)
+    do { await readOld(); await findNotes() } while (misread().length)
   } catch (e) {
     if (!(e instanceof GeminiProblem) || e.reason === 'refused') await keepChecks(checks.slice(1))
     else {
@@ -892,7 +914,7 @@ export async function start() {
   if (pausedUntil && inLine().length) set({ refresh: pausedUntil })
   await takeShared()
   // Sorting first: saving with nothing to save would report that all work is done.
-  void sortAll()
+  void addProjects().finally(() => void sortAll())
   void fetchAll()
   if (inBackground) return
   if (onPhone) watchLock()
