@@ -1,17 +1,18 @@
 import { useState } from 'react'
-import { checkKey } from '../lib/gemini'
+import { checkKey, CHOICES } from '../lib/gemini'
 import { native, onPhone } from '../lib/native'
-import { addTheme, removeTheme, renameTheme, saveKey, say, sortAll, useStore } from '../lib/store'
+import { addTheme, removeTheme, renameTheme, saveKey, say, setModel, sortAll, useStore } from '../lib/store'
 import { checkForUpdate, installUpdate, readInfo, renewEngine, useUpdates } from '../lib/updates'
 import { Confirm, count, Moves, Top } from './bits'
 import { Icon } from './Icon'
 import { LaptopLink, PhoneLink } from './Link'
 
 function Key() {
-  const { keySaved } = useStore()
+  const { keySaved, model } = useStore()
   const [value, setValue] = useState('')
   const [said, setSaid] = useState('')
   const [busy, setBusy] = useState(false)
+  const [changing, setChanging] = useState(false)
   const test = async () => {
     setBusy(true); setSaid('Checking the key…')
     try { await checkKey(); setSaid('The key works.'); void sortAll(true) } catch (e) { setSaid((e as Error).message) } finally { setBusy(false) }
@@ -19,12 +20,16 @@ function Key() {
   return (
     <section className="panel"><h2>Google AI Studio key</h2>
       <p className="hint">Ryuu uses it to sort, summarise and search your files with Gemini. It is stored encrypted on this device. On Google’s free tier, Google may use what you send to improve its products; files marked private are never sent.</p>
-      <form className="row" onSubmit={(e) => { e.preventDefault(); if (value.trim()) void saveKey(value.trim()).then(() => { setValue(''); return test() }) }}>
-        <input className="field" type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder={keySaved ? 'Saved. Paste to replace' : 'Paste your key'} aria-label="Google AI Studio key" autoComplete="off" spellCheck={false} />
-        <button className="pill solid" disabled={!value.trim() || busy}>Save</button>
-      </form>
-      {keySaved && <div className="row"><button className="pill" disabled={busy} onClick={() => void test()}>Check key</button><button className="pill" onClick={() => void saveKey('').then(() => setSaid('Key removed.'))}>Remove key</button></div>}
-      <p className="hint" role="status">{said}</p>
+      {keySaved && !changing ? <>
+        <p className="saved"><Icon name="check" size={18} />Your key is saved</p>
+        <div className="row"><button className="pill" disabled={busy} onClick={() => void test()}>Check key</button><button className="pill" onClick={() => { setSaid(''); setChanging(true) }}>Change key</button><button className="pill" onClick={() => void saveKey('').then(() => setSaid('Key removed.'))}>Remove key</button></div>
+      </> : <form className="row" onSubmit={(e) => { e.preventDefault(); if (value.trim()) void saveKey(value.trim()).then(() => { setValue(''); setChanging(false); return test() }) }}>
+        <input className="field" type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder={keySaved ? 'Paste the new key' : 'Paste your key'} aria-label="Google AI Studio key" autoComplete="off" spellCheck={false} autoFocus={changing} />
+        <button className="pill solid" disabled={!value.trim() || busy}>Save</button>{changing && <button type="button" className="pill" onClick={() => { setValue(''); setChanging(false) }}>Cancel</button>}
+      </form>}
+      {said && <p className="hint" role="status">{said}</p>}
+      <label className="setting stack"><span><b>Model</b><small>{model ? `${CHOICES.find((c) => c.id === model)?.about}. Only this one is used; when its free limit is used up, files wait until it is back.` : 'Uses Gemini Helium, and Gemini 3.5 Flash-Lite when Helium’s free limit is used up.'}</small></span>
+        <select value={model} onChange={(e) => { setSaid(''); void setModel(e.target.value) }}><option value="">Auto (recommended)</option>{CHOICES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
     </section>
   )
 }

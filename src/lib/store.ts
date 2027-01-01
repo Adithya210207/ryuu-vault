@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react'
 import { db } from './db'
 import { explain, fetchMedia, fetchSong, findSong, look, type Preview } from './engine'
-import { fitting, forgetLimits, GeminiProblem, limitedUntil, readFile, STAY, transcribe, type Input, type Reading } from './gemini'
+import { chooseModel, chosenModel, fitting, forgetLimits, GeminiProblem, limitedUntil, readFile, STAY, transcribe, type Input, type Reading } from './gemini'
 import { placeFor, safeName, usefulName } from './names'
 import { inBackground, native, onPhone, type Ask, type Loose, type Shared } from './native'
 import { findLinks, MAIN_FOLDERS, ownFolder, readLink, type Link } from './sources'
@@ -15,13 +15,15 @@ type State = {
   /** Level-one folders the user made; the others appear by themselves. */
   folders: string[]; progress: Record<string, number>
   keySaved: boolean
+  /** The Gemini model the user chose; '' is Auto. */
+  model: string
   /** When Gemini's limit is expected back, while files are waiting for it. */
   refresh?: number
   /** The new folder or theme being filled right now, and the last one that was. */
   checking?: string; moved?: Moved
   message?: { text: string; item?: string; at: number }
 }
-let state: State = { ready: false, items: [], phone: [], themes: FIRST_THEMES, folders: [], progress: {}, keySaved: false }
+let state: State = { ready: false, items: [], phone: [], themes: FIRST_THEMES, folders: [], progress: {}, keySaved: false, model: '' }
 const listeners = new Set<() => void>()
 function set(change: Partial<State>) {
   state = { ...state, ...change }
@@ -662,6 +664,14 @@ async function receive({ text, files, ask }: Shared) {
   else if (text) await save(text)
 }
 
+/** Files that wait for one model's limit go on at once with a model that has some left. */
+export async function setModel(id: string) {
+  await chooseModel(id)
+  pausedUntil = await limitedUntil()
+  set({ model: id, refresh: pausedUntil && inLine().length ? pausedUntil : undefined })
+  void sortAll()
+}
+
 export async function saveKey(value: string) {
   await native.keySet({ value })
   await forgetLimits()
@@ -685,7 +695,7 @@ export async function start() {
   const moved = await db.get<Moved>('misc', 'moved')
   // Work that was cut off when the app closed starts again.
   const items2 = (await lighten(items)).map((i): Item => (i.status === 'downloading' ? { ...i, status: i.files.length ? 'unsorted' : 'waiting', files: i.files } : i.status === 'sorting' ? { ...i, status: 'unsorted' } : i))
-  set({ ready: true, items: items2.sort((a, b) => b.added - a.added), themes: themes ?? FIRST_THEMES, folders: folders ?? [], moved, keySaved: saved })
+  set({ ready: true, items: items2.sort((a, b) => b.added - a.added), themes: themes ?? FIRST_THEMES, folders: folders ?? [], moved, keySaved: saved, model: await chosenModel() })
   native.addListener('progress', ({ job, percent }) => { if (itemOf(job)) set({ progress: { ...state.progress, [job]: percent } }) })
   native.addListener('shared', () => void takeShared().then(rest))
   native.addListener('wake', () => void sortAll().then(rest))

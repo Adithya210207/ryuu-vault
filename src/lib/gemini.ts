@@ -3,8 +3,24 @@ import { db } from './db'
 import { native } from './native'
 import type { AiNote } from './types'
 
-/** Each model has its own free allowance, so the second one takes over when the first runs out. */
-const MODELS = ['gemini-helium', 'gemini-3.5-flash-lite']
+/** Each model has its own free allowance, so with Auto the second one takes over when the first runs out. */
+const AUTO = ['gemini-helium', 'gemini-3.5-flash-lite']
+/** What the user can choose: free at Google, and able to read pictures, sound and PDFs. */
+export const CHOICES: { id: string; name: string; about: string }[] = [
+  { id: 'gemini-helium', name: 'Gemini Helium', about: 'The newest, from December 2026' },
+  { id: 'gemini-4-hydrogen', name: 'Gemini Hydrogen', about: 'From November 2026' },
+  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', about: 'From September 2026' },
+  { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash', about: 'From July 2026' },
+  { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', about: 'The lightest, from July 2026' },
+]
+let model: string | undefined
+/** The chosen model, or '' for Auto. A model that is no longer offered counts as Auto. */
+export async function chosenModel(): Promise<string> {
+  model ??= (await db.get<string>('misc', 'model')) ?? ''
+  return CHOICES.some((c) => c.id === model) ? model : ''
+}
+export async function chooseModel(id: string) { model = id; await db.put('misc', 'model', id) }
+const inUse = async () => { const one = await chosenModel(); return one ? [one] : AUTO }
 
 export type Reason = 'key' | 'limit' | 'offline' | 'busy' | 'refused'
 const WORDS: Record<Reason, string> = {
@@ -54,7 +70,7 @@ export async function forgetLimits() { resting = {}; await db.put('misc', 'resti
 /** When the first model can be asked again; 0 when one can be asked now. */
 export async function limitedUntil(): Promise<number> {
   const all = await limits()
-  const soonest = Math.min(...MODELS.map((m) => all[m]?.until ?? 0))
+  const soonest = Math.min(...(await inUse()).map((m) => all[m]?.until ?? 0))
   return soonest > Date.now() ? soonest : 0
 }
 
@@ -72,9 +88,10 @@ export function answerText(body: unknown): string {
 async function ask<T>(system: string, input: Input[], schema: Schema): Promise<T> {
   if (!(await native.keySaved()).saved) throw new GeminiProblem('key')
   const all = await limits()
+  const models = await inUse()
   let problem: Reason = 'busy'
   let limited = false
-  for (const model of MODELS) {
+  for (const model of models) {
     if ((all[model]?.until ?? 0) > Date.now()) { limited = true; continue }
     // store: false asks Google not to keep the request.
     const { status, text } = await native.gemini({ body: JSON.stringify({
@@ -94,7 +111,7 @@ async function ask<T>(system: string, input: Input[], schema: Schema): Promise<T
     } else problem = status >= 500 ? 'busy' : 'refused'
   }
   // A model that is only out of allowance may still manage later, so the file stays in line.
-  if (limited) throw new GeminiProblem('limit', Math.min(...MODELS.flatMap((m) => all[m]?.until ?? [])))
+  if (limited) throw new GeminiProblem('limit', Math.min(...models.flatMap((m) => all[m]?.until ?? [])))
   throw new GeminiProblem(problem)
 }
 

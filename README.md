@@ -38,7 +38,7 @@ Ryuu checks this page for new versions and installs one only when you tap **Upda
 
 ## Gemini key
 
-Sorting, summaries and chat use Google Gemini with your own key from [Google AI Studio](https://aistudio.google.com/apikey). Paste it in **Settings**. It is stored encrypted on your device. Without a key everything still downloads and waits in *Unsorted*. When your Gemini limit is used up, files wait in line and are sorted once it is back.
+Sorting, summaries and chat use Google Gemini with your own key from [Google AI Studio](https://aistudio.google.com/apikey). Paste it in **Settings**. It is stored encrypted on your device. Without a key everything still downloads and waits in *Unsorted*. When your Gemini limit is used up, files wait in line and are sorted once it is back. You can choose the Gemini model there too, or leave it on Auto.
 
 On Google's free tier, Google may use what is sent to improve its products. Files marked **Private** are never sent.
 

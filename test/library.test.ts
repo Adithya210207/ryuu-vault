@@ -129,6 +129,26 @@ describe('when the Gemini limit is reached', () => {
     phone.left = Infinity
     await until(() => store.getState().items[0].status === 'ready')
   })
+  it('uses the model the user chose, and only that one', async () => {
+    const used = () => phone.sent.map((b) => (JSON.parse(b) as { model: string }).model)
+    Object.assign(phone, { left: 0, said: DAY })
+    await store.addOwn(own('Model test.mp4', 'q6'))
+    await until(() => !!store.getState().refresh)
+    expect(used()).toEqual(['gemini-helium', 'gemini-3.5-flash-lite'])
+    phone.sent.length = 0
+    phone.left = Infinity
+    await store.setModel('gemini-4-hydrogen')
+    await until(() => store.getState().items[0].status === 'ready')
+    expect(used()).toEqual(['gemini-4-hydrogen'])
+    expect(store.getState().refresh).toBeUndefined()
+    phone.sent.length = 0
+    phone.left = 0
+    await store.addOwn(own('Another one.mp4', 'q7'))
+    await until(() => !!store.getState().refresh)
+    expect(used()).toEqual(['gemini-4-hydrogen'])
+    phone.left = Infinity
+    await store.setModel('')
+  })
   it('does not send a file that was made private during the wait', async () => {
     Object.assign(phone, { left: 0, said: 'Please retry in 0.05s.' })
     await store.addOwn(own('Bank letter.mp4', 'q5'))

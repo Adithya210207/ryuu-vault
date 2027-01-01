@@ -148,3 +148,5 @@ main.is-chat { padding: 0; height: calc(100dvh - var(--tabs)); grid-template-row
 .badge.away { right: auto; left: 8px; padding: 5px; } .badge.away + .badge.left { left: 40px; } .found .badge.away { right: auto; left: 5px; }
 .code { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 24px; padding: 20px; border-radius: 20px; background: var(--haze); } .code > div { flex: 1 1 220px; display: grid; gap: 10px; justify-items: start; } .code b { font-size: 19px; font-weight: 600; } .code > b, .code > p { flex: 1 1 100%; } .code p { color: var(--muted); }
 .code .qr { flex: none; width: min(240px, 100%); aspect-ratio: 1; border-radius: 16px; display: block; background: #fff; } .scanner { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 20px; background: var(--haze); }
+.setting.stack { flex-wrap: wrap; } .setting.stack > span { flex: 1 1 260px; }
+.saved { display: flex; align-items: center; gap: 8px; font-weight: 600; }
