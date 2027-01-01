@@ -3,6 +3,8 @@ import type { Item } from '../src/lib/types'
 
 /** A laptop, and a phone that answers with whatever `there` holds. */
 const world = vi.hoisted(() => ({ stores: new Map<string, Map<string, unknown>>(), there: [] as unknown[], stamp: 1, near: true, asked: [] as string[], name: 'S25' as string | undefined, pc: new Map<string, string>(), json: '', free: 1e12, breakAt: -1, free2: 0 }))
+// Tests never ask the real GitHub.
+vi.stubGlobal('fetch', async () => new Response('{}', { status: 403 }))
 vi.mock('../src/lib/db', () => {
   const s = (name: string) => { if (!world.stores.has(name)) world.stores.set(name, new Map()); return world.stores.get(name)! }
   return { db: { get: async (n: string, k: string) => s(n).get(k), put: async (n: string, k: string, v: unknown) => s(n).set(k, v), all: async (n: string) => [...s(n).values()], remove: async (n: string, k: string) => s(n).delete(k) } }

@@ -31,7 +31,8 @@ function Skill({ note }: { note: AiNote }) {
       <div className="skill-name"><b>{note.text}</b>{stars !== undefined && <span className="gh" title={`${stars.toLocaleString()} stars on GitHub`}><Icon name="star" size={15} />{shortNumber(stars)}<span className="sr-only"> stars on GitHub</span></span>}</div>
       {note.use && <p>{note.use}</p>}
       {note.link && !missing ? <a className="link" href={note.link} target="_blank" rel="noreferrer">{note.link.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '')}</a>
-        : <p className="hint">{missing ? 'GitHub does not know the link in this file.' : 'The file gives no link.'} <a className="link" href={`https://github.com/search?type=repositories&q=${encodeURIComponent(note.text)}`} target="_blank" rel="noreferrer">Search GitHub for it</a></p>}
+        : null}
+      {note.found && note.link && !missing && <small className="hint">Found on GitHub by its name</small>}
     </div>
   )
 }

@@ -22,7 +22,7 @@ export const isLinked = (file: { path: string }) => file.path.startsWith(LINKED)
 /** Something about AI found in a file. `at` is in seconds. */
 export type NoteId = { kind: 'prompt' | 'tool' | 'feature' | 'skill'; text: string }
 /** `was` is there once the user has moved it: what it was before, so that reading the file again does not bring that back. */
-export type AiNote = { was?: NoteId; kind: 'prompt' | 'tool' | 'feature' | 'skill'; text: string; at?: number; unsure?: boolean; /** What a skill is for, and where it can be found. */ use?: string; link?: string }
+export type AiNote = { was?: NoteId; kind: 'prompt' | 'tool' | 'feature' | 'skill'; text: string; at?: number; unsure?: boolean; /** What a skill is for, and where it can be found. */ use?: string; link?: string; /** The link was not in the file: Ryuu found the project by its name. */ found?: boolean }
 
 export type SongChoice = { url: string; title: string; channel: string; seconds: number }
 

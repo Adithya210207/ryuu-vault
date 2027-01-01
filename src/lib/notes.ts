@@ -6,7 +6,9 @@ import type { AiNote, Item, NoteId } from './types'
 const CAPITALS = /\bAI\b/
 const NAMES = /\b(claude|codex|cursor|copilot|chatgpt|gpt|gemini|llms?|mcp|agents?|agentic|coding assistants?)\b/i
 /** Words for what a skill is put into, or is. */
-const INTO = /\b(skills?|plug-?ins?|mcp|extensions?|connectors?|custom gpts?|agents?|assistants?|claude code|codex|cursor|copilot)\b/i
+const INTO = /\b(skills?|plug-?ins?|custom gpts?|agents?|assistants?|claude code|codex|cursor|copilot)\b/i
+/** A server that an assistant connects to. The user counts what it does as a feature, and it as a tool. */
+const isServer = (n: AiNote) => /\bmcp( server)?\s*$/i.test(n.text) || /^https:\/\/mcp\.|\/mcp\/?$/i.test(n.link ?? '')
 const aboutAI = (text: string) => CAPITALS.test(text) || NAMES.test(text)
 /** "Word Garden" and "word-garden" are the same thing. */
 const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
@@ -43,18 +45,39 @@ export function joinNotes(old: AiNote[], more: AiNote[]): AiNote[] {
   return notes
 }
 
+/** Commands that install something: that is no recipe for making anything. */
+export const SETUP = /\b(npx|npm (i|install|init)|pip3? install|git clone|brew install)\b/i
 /** A long prompt without an end was most likely cut off where the picture ends. */
-const broken = (n: AiNote) => n.kind === 'prompt' && n.text.length > 60 && !/[.!?\u2026\u0964\u3002:;)\]}"'\u201d\u2019]\s*$/.test(n.text)
+const broken = (n: AiNote) => n.kind === 'prompt' && (/\b(and|or|the|a|an|to|with|of|in|for|from|so)\s*$/i.test(n.text) || (n.text.length > 60 && !/\n|(^|\s)1\. /.test(n.text)) && !/[.!?\u2026\u0964\u3002:;)\]}"'\u201d\u2019]\s*$/.test(n.text))
+
+/** True when the file shows the command that adds this to an assistant, such as "npx skills add owner/name" or "/plugin install name". */
+function isAdded(name: string, text: string): boolean {
+  const wanted = plain(name)
+  if (wanted.length < 4 || !INTO.test(text)) return false
+  return [...text.matchAll(/(?:npx|npm (?:i|install|init)|plugin (?:install|marketplace add)|skills? add)\s+([^\n]{1,120})/gi)].some(([, rest]) =>
+    // Only what the command itself names: its next few words, without version and owner.
+    rest.split(/\s+/).slice(0, 4).some((word) => [wanted, `${wanted}skill`, `${wanted}skills`].includes(plain(word.replace(/(.)@[\w.-]+$/, '$1').split('/').pop()!))))
+}
 
 /** Programs that were taken for skills become a tool, and what they do a feature. A skill is known by the words around its name. */
 export function sortOut(notes: AiNote[], text: string): AiNote[] {
+  const nameOf = (n: AiNote) => plain((n.kind === 'feature' ? n.text.split(':')[0] : n.text).replace(/\bmcp( server)?\b/gi, ''))
   return joinNotes([], notes.flatMap((n): AiNote[] => {
+    // A command to install something is no prompt.
+    if (n.kind === 'prompt' && !n.was && n.text.length < 90 && SETUP.test(n.text)) return []
     if (broken(n)) return [{ ...n, unsure: true }]
+    if (n.kind === 'tool' && !n.was && !isServer(n) && isAdded(n.text, text)) {
+      const does = notes.find((o) => o.kind === 'feature' && nameOf(o) === nameOf(n))?.text.replace(/^[^:]*:\s*/, '')
+      return [{ ...n, kind: 'skill', use: does && does[0].toUpperCase() + does.slice(1) }]
+    }
     if (n.kind !== 'skill' || n.was) return [n]
     const at = text.toLowerCase().indexOf(n.text.toLowerCase())
     const near = at < 0 ? '' : text.slice(Math.max(0, at - 150), at + n.text.length + 150)
-    if (INTO.test(`${n.text} ${n.use ?? ''} ${near}`)) return [n]
-    return [{ kind: 'tool', text: n.text, at: n.at, link: goodLink(n.link) }, ...(n.use ? [{ kind: 'feature' as const, text: `${n.text}: ${n.use}`, at: n.at }] : [])]
+    const own = `${n.text} ${n.use ?? ''}`
+    if (!isServer({ ...n, link: goodLink(n.link) }) && INTO.test(`${own} ${near}`)) return [n]
+    const link = goodLink(n.link)
+    const known = (kind: AiNote['kind']) => notes.some((o) => o.kind === kind && nameOf(o) === nameOf(n))
+    return [...(known('tool') ? [] : [{ kind: 'tool' as const, text: n.text, at: n.at, link }]), ...(n.use ? [{ kind: 'feature' as const, text: `${n.text}: ${n.use}`, at: n.at, link }] : [])]
   }))
 }
 
@@ -71,9 +94,17 @@ export function withProjects(notes: AiNote[], text: string, summary: string): Ai
   if (!aboutAI(text)) return notes
   const use = summary.split(/(?<=[.!?])\s/)[0]
   const known = new Set(notes.flatMap((n) => repoOf(n.link)?.toLowerCase() ?? []))
-  const kind = INTO.test(text) ? 'skill' : 'tool'
-  return joinNotes(notes, projectsIn(text).filter((p) => !known.has(repoOf(p.link)!.toLowerCase())).map((p) => ({ kind, text: p.name, link: p.link, use: plain(use).includes(plain(p.name)) ? use : undefined })))
+  return joinNotes(notes, projectsIn(text).flatMap((p): AiNote[] => {
+    const repo = repoOf(p.link)!.toLowerCase()
+    const server = /\bmcp(-server)?$/i.test(p.name)
+    const added = !server && isAdded(p.name, text)
+    if (known.has(repo) && !added) return []
+    const at = text.toLowerCase().indexOf(`github.com/${repo}`)
+    const near = text.slice(Math.max(0, at - 150), at + repo.length + 161)
+    const said = text.split(/[.!?\n]/).some((line) => INTO.test(line) && plain(line).includes(plain(p.name)))
+    return [{ kind: added || (!server && (said || INTO.test(near))) ? 'skill' : 'tool', text: p.name, link: p.link, use: plain(use).includes(plain(p.name)) ? use : undefined }]
+  }))
 }
 
 /** True when the text speaks of AI or of a skill, and the notes say nothing about that. */
-export const looksMissed = (notes: AiNote[], text: string) => aboutAI(text) && (!notes.length || (/\b(skills?|plugins?|mcp)\b/i.test(text) && !notes.some((n) => n.kind === 'skill')))
+export const looksMissed = (notes: AiNote[], text: string) => aboutAI(text) && (!notes.length || (/\b(skills?|plugins?)\b/i.test(text) && !notes.some((n) => n.kind === 'skill')))

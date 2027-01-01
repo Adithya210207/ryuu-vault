@@ -5,6 +5,8 @@ const phone = vi.hoisted(() => ({
   disk: new Map<string, string>(), stores: new Map<string, Map<string, unknown>>(), key: true, status: 200, reading: {} as Record<string, unknown>,
   sent: [] as string[], answers: [] as unknown[], next: 0, info: {} as Record<string, unknown>, bytes: 'a', fail: '', said: '', wake: 0, left: Infinity, gone: [] as string[],
 }))
+// Tests never ask the real GitHub.
+vi.stubGlobal('fetch', async () => new Response('{}', { status: 403 }))
 vi.mock('../src/lib/db', () => {
   const s = (name: string) => { if (!phone.stores.has(name)) phone.stores.set(name, new Map()); return phone.stores.get(name)! }
   return { db: { get: async (n: string, k: string) => s(n).get(k), put: async (n: string, k: string, v: unknown) => s(n).set(k, structuredClone(v)), all: async (n: string) => [...s(n).values()], remove: async (n: string, k: string) => s(n).delete(k) } }
@@ -138,7 +140,7 @@ describe('reading a reel', () => {
     await store.setTheme(id, 'Travel')
     Object.assign(store.itemOf(id)!, { notes: [], noted: undefined })
     phone.sent.length = 0; phone.left = 0
-    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.noted).toBe(2) })
+    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.noted).toBe(3) })
     expect(phone.sent).toHaveLength(0)
     expect(store.itemOf(id)).toMatchObject({ theme: 'Travel', notes: [{ kind: 'skill', text: 'Word-Garden' }] })
   })
@@ -166,7 +168,7 @@ describe('reading a reel', () => {
   })
   it('reads files about AI from the version before once more, without listening again', async () => {
     const id = await saved()
-    await vi.waitFor(() => expect(store.itemOf(id)?.noted).toBe(2))
+    await vi.waitFor(() => expect(store.itemOf(id)?.noted).toBe(3))
     Object.assign(store.itemOf(id)!, { read: 3, notes: [{ kind: 'feature', text: 'AI-powered gardening' }] })
     phone.sent.length = 0
     phone.answers.push({ ...read, prompts: [{ text: 'Make me a garden where each word is a plant.', unsure: false }] })
@@ -188,9 +190,46 @@ describe('reading a reel', () => {
     await until(() => !!store.itemOf(id)?.noted)
     Object.assign(store.itemOf(id)!, { noted: true, notes: [{ kind: 'skill', text: 'Dollmaker 2.0', use: skills[0].use, link: 'https://github.com/' }] })
     phone.sent.length = 0
-    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.noted).toBe(2) })
+    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.noted).toBe(3) })
     expect(phone.sent).toHaveLength(0)
     expect(store.itemOf(id)?.notes).toMatchObject(right)
+  })
+  it('looks closer at the moment where a prompt breaks off, and keeps what it has when that does not help', async () => {
+    const begun = { ...read, skills: [], onScreen: '', prompts: [{ text: 'Cut the pauses. Add captions and', seconds: 12.3, unsure: false }] }
+    phone.info.description = 'An AI edits a clip'
+    phone.answers.push(heard, begun, { text: 'Cut the pauses. Add captions and music.', whole: true })
+    await store.save('https://www.instagram.com/reel/NNN/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    expect(phone.sent).toHaveLength(3)
+    expect(store.getState().items[0].notes).toMatchObject([{ text: 'Cut the pauses. Add captions and music.', unsure: false }])
+    await until(() => !!store.getState().items[0].noted)
+    phone.answers.push(heard, begun, { text: 'Cut', whole: false })
+    await store.readAgain(store.getState().items[0].id)
+    await until(() => store.getState().items[0].again === undefined)
+    expect(store.getState().items[0].notes).toMatchObject([{ text: 'Cut the pauses. Add captions and', unsure: true }])
+  })
+  it('files how something is made under AI, not under what it looks like', async () => {
+    await store.addTheme('Anime')
+    await store.addTheme('Video editing')
+    for (const [n, making, theme, wanted] of [['1', true, 'Anime', 'AI & Tech'], ['2', false, 'Anime', 'Anime'], ['3', true, 'Video editing', 'Video editing']] as const) {
+      phone.bytes = `m${n}`
+      phone.answers.push(heard, { ...read, skills: [], making, theme })
+      await store.save(`https://www.instagram.com/reel/OOO${n}/`)
+      await until(() => store.getState().items.some((i) => i.url?.includes(`OOO${n}`) && i.status === 'ready'))
+      expect(store.getState().items.find((i) => i.url?.includes(`OOO${n}`))?.theme).toBe(wanted)
+    }
+    await store.removeTheme('Anime')
+    await store.removeTheme('Video editing')
+  }, 15_000)
+  it('finds the page of a skill that a file only names, and shows nothing when it is not certain', async () => {
+    vi.stubGlobal('fetch', async (url: string) => Response.json(url.includes('/contents/') ? [] : { items: url.includes('leaf') ? [{ name: 'leaf-skill', full_name: 'grower/leaf-skill', stargazers_count: 7000, description: 'A Claude skill' }] : [] }))
+    try {
+      phone.info.description = 'Two Claude skills: leaf and someothername'
+      phone.answers.push(heard, { ...read, onScreen: '', skills: [{ text: 'leaf', use: 'Draws leaves.', unsure: false }, { text: 'someothername', use: 'Does more.', unsure: false }] })
+      await store.save('https://www.instagram.com/reel/MMM/')
+      await vi.waitFor(async () => { await store.sortAll(); expect(store.getState().items[0]?.notes[0]?.link).toBe('https://github.com/grower/leaf-skill') })
+      expect(store.getState().items[0].notes).toMatchObject([{ text: 'leaf', found: true }, { text: 'someothername', link: undefined }])
+    } finally { vi.stubGlobal('fetch', async () => new Response('{}', { status: 403 })) }
   })
   it('leaves notes where the user put them, and away when they removed them, also after reading again', async () => {
     const found = { ...read, tools: [{ text: 'Claude Code', unsure: false }, { text: 'Nick', unsure: false }] }

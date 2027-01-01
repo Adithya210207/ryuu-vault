@@ -45,3 +45,46 @@ export function useStars(link?: string): { stars?: number; missing?: boolean } {
   }, [repo])
   return { stars: got?.stars, missing: !!got && got.stars === undefined }
 }
+
+// ---- finding a project by its name
+
+/** What was found for a name, or undefined for "nothing that is certainly it". Asked again after a month. */
+type Found = Record<string, { link?: string; at: number }>
+const MONTH = 30 * DAY
+const bare = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+type Repo = { full_name: string; name: string; stargazers_count: number; description?: string | null; topics?: string[]; archived?: boolean }
+
+/** The one project that a name can only mean: called exactly that, made for AI assistants, known, and far ahead of any other of that name. */
+export function theOne(name: string, repos: Repo[]): Repo | undefined {
+  const wanted = bare(name)
+  const same = repos.filter((r) => [wanted, `${wanted}skill`, `${wanted}skills`].includes(bare(r.name)) && /skill|claude|agent|codex|plugin/i.test(`${r.name} ${r.description ?? ''} ${(r.topics ?? []).join(' ')}`))
+    .sort((a, b) => b.stargazers_count - a.stargazers_count)
+  const [first, second] = same
+  return first && first.stargazers_count >= 100 && first.stargazers_count >= 5 * (second?.stargazers_count ?? 0) ? first : undefined
+}
+
+const json = async (path: string) => {
+  const res = await fetch(`https://api.github.com/${path}`, { headers: { Accept: 'application/vnd.github+json' } })
+  if (!res.ok) throw new Error(String(res.status))
+  return res.json() as Promise<unknown>
+}
+/** The link of a skill that a file only names. Throws when GitHub cannot be asked now. */
+export async function findProject(name: string): Promise<string | undefined> {
+  const key = bare(name)
+  if (key.length < 3) return undefined
+  const all = (await db.get<Found>('misc', 'projects')) ?? {}
+  const old = all[key]
+  if (old && Date.now() - old.at < MONTH) return old.link
+  // Anthropic keeps its own skills together in one project, each in a folder of that name.
+  const shelf = await db.get<{ names: string[]; at: number }>('misc', 'shelf')
+  let names = shelf?.names
+  if (!shelf || Date.now() - shelf.at > MONTH) {
+    names = ((await json('repos/anthropics/skills/contents/skills')) as { name: string; type: string }[]).filter((f) => f.type === 'dir').map((f) => f.name)
+    await db.put('misc', 'shelf', { names, at: Date.now() })
+  }
+  const folder = names!.find((n) => bare(n) === key)
+  const one = folder ? undefined : theOne(name, ((await json(`search/repositories?q=${encodeURIComponent(`${name} in:name`)}&sort=stars&per_page=20`)) as { items: Repo[] }).items)
+  const link = folder ? `https://github.com/anthropics/skills/tree/main/skills/${folder}` : one && `https://github.com/${one.full_name}`
+  await db.put('misc', 'projects', { ...((await db.get<Found>('misc', 'projects')) ?? {}), [key]: { link, at: Date.now() } })
+  return link
+}

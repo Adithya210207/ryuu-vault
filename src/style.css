@@ -189,4 +189,4 @@ main.is-chat { padding: 0; height: calc(100dvh - var(--tabs)); grid-template-row
 .again { display: grid; gap: 10px; }
 .turning .icon { animation: turn 0.9s linear infinite; }
 @keyframes turn { to { rotate: 360deg; } }
-.note-foot { flex-wrap: wrap; } .move { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; } .move > small { flex-basis: 100%; }
+.note-foot { flex-wrap: wrap; } .note-foot > .link { flex: 1; min-width: 0; } .note-foot .icon-btn + .icon-btn { margin-left: 0; } .move { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; } .move > small { flex-basis: 100%; }

@@ -2,8 +2,9 @@
 import { useSyncExternalStore } from 'react'
 import { db } from './db'
 import { explain, fetchList, fetchMedia, fetchSong, findSong, look, type Preview, type SongList } from './engine'
-import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, notesIn, patiently, readFile, rehome, STAY, transcribe, type Input, type Reading } from './gemini'
+import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, notesIn, patiently, readFile, rehome, wholePrompt, STAY, transcribe, type Input, type Reading } from './gemini'
 import { brokenOff, placeFor, safeName, usefulName } from './names'
+import { findProject } from './github'
 import { joinNotes, looksMissed, sortOut, withChoices, withProjects } from './notes'
 import { inBackground, native, onPhone, type Ask, type Loose, type Shared } from './native'
 import { FILES, findLinks, isSound, MAIN_FOLDERS, OLD_FOLDERS, SONGS, readLink, type Link } from './sources'
@@ -362,7 +363,7 @@ function mayRead(id: string) { const item = itemOf(id); if (!item || item.privat
 /** Raised when files are looked at more closely than before, so that older ones can be read again. */
 const READING = 5
 /** Raised when what can be told about AI notes without Gemini has changed. */
-const NOTED = 2
+const NOTED = 3
 /** From here on the transcript comes from the sound alone, so it need not be made again. */
 const HEARD = 2
 /** Together with the sound, well below the 20 MB Google takes at once. */
@@ -421,7 +422,26 @@ const AI_THEME = 'AI & Tech'
 /** What can be added to an AI is looked for under AI, unless the user chose a theme or has one of their own for it. */
 const themeWith = (theme: string, notes: AiNote[], placed?: boolean) =>
   !placed && notes.some((n) => n.kind === 'skill') && FIRST_THEMES.includes(theme) && state.themes.includes(AI_THEME) ? AI_THEME : theme
+/** Themes that can hold how something is made with AI or a program. Anime, Chess or Food cannot. */
+const MAKING = /\b(ai|tech|technology|prompts?|cod(e|ing)|program\w*|software|apps?|tools?|design|art|photo\w*|video\w*|edit\w*|3d|blender|games?|web\w*|tutorials?)\b/i
 const wordsOf = (item: Item, t?: Texts) => [item.title, item.summary, t?.caption, t?.transcript, t?.onScreen].filter(Boolean).join('\n')
+
+/** A typed prompt is often whole for a third of a second only, too short for the pictures of the whole video. */
+async function finishPrompts(item: Item, notes: AiNote[], seconds?: number): Promise<AiNote[]> {
+  const video = item.files.find((f) => f.mime.startsWith('video/'))
+  const open = notes.filter((n) => n.kind === 'prompt' && n.unsure && !n.was && n.at !== undefined).slice(0, 3)
+  if (!video || !open.length) return notes
+  const done = new Map<AiNote, AiNote>()
+  for (const n of open) {
+    const at = Array.from({ length: 14 }, (_, i) => Math.round((n.at! - 0.5 + i * 0.2) * 10) / 10).filter((t) => t >= 0 && (!seconds || t < seconds + 1))
+    try {
+      const { frames } = await native.frames({ path: video.path, at, width: 768 })
+      const got = await patiently(() => { mayRead(item.id); return wholePrompt(n.text, frames.map((f) => ({ type: 'image' as const, data: f.data, mime_type: 'image/jpeg' }))) })
+      if (got.text.trim().length > n.text.length) done.set(n, { ...n, text: got.text.trim(), unsure: !got.whole })
+    } catch { /* it stays as it was, marked unsure */ }
+  }
+  return notes.map((n) => done.get(n) ?? n)
+}
 
 /** `again` is for a file that was read before: it stays as it is until the new reading is there. */
 async function sortItem(item: Item, again = false) {
@@ -435,6 +455,8 @@ async function sortItem(item: Item, again = false) {
     (speech ?? texts.transcript) && `Its text or speech, already written down word for word:\n${speech ?? texts.transcript}`].filter(Boolean).join('\n')
   let judged = ''
   const got: Reading = await patiently(() => { mayRead(item.id); judged = themesNow(); return readFile(state.themes, item.placed ? [] : state.folders, about, input) })
+  const words = [got.summary, texts.caption, speech ?? texts.transcript, got.onScreen].join('\n')
+  const found = withProjects(await finishPrompts(item, sortOut(got.notes, words), seconds), words, got.summary)
   mayRead(item.id)
   const now = itemOf(item.id)!
   await db.put('texts', item.id, { ...texts, parts: undefined, transcript: speech ?? texts.transcript, onScreen: got.onScreen } satisfies Texts)
@@ -442,9 +464,10 @@ async function sortItem(item: Item, again = false) {
   const bare = (t: string) => t.replace(/[^\p{L}\p{M}\p{N}]/gu, '')
   const given = [...new Map(got.tags.map((t) => t.trim().toLowerCase().replace(/^#/, '')).filter(Boolean).map((t) => [bare(t), t])).values()].slice(0, 10)
   const kept = again ? now.tags.filter((t) => !now.given?.includes(t) && !given.some((g) => bare(g) === bare(t))) : []
-  const words = [got.summary, texts.caption, speech ?? texts.transcript, got.onScreen].join('\n')
-  const notes = withChoices(now, withProjects(sortOut(got.notes, words), words, got.summary))
-  const listed = themeWith(state.themes.find((t) => same(t, got.theme)) ?? 'Other', notes)
+  const notes = withChoices(now, found)
+  const said = state.themes.find((t) => same(t, got.theme)) ?? 'Other'
+  // Gemini knows that it is about the making, and yet now and then goes by what the thing looks like.
+  const listed = themeWith(got.making && !MAKING.test(said) && state.themes.includes(AI_THEME) ? AI_THEME : said, notes)
   // A theme the user picked while Gemini was reading wins.
   const theme = now.theme === UNSORTED || (now.again !== undefined && !now.placed && listed !== 'Other') ? listed : now.theme
   const wish = safeName(got.newTheme ?? '', 40)
@@ -504,6 +527,7 @@ export async function sortAll(now = false, forget = now) {
   } finally { sorting = false }
   if (!inLine().length && state.refresh) set({ refresh: undefined })
   await runChecks()
+  await linkSkills()
   await plan(Math.max(pausedUntil, Date.now() + 15 * 60_000))
   await rest()
 }
@@ -671,6 +695,25 @@ export async function sortEverything() {
 }
 /** What is sorted by now stays so; the rest stays as it was. */
 export const stopEverything = () => markAll(state.items.filter(waitingAgain), undefined)
+/** Names that GitHub has no certain project for, so that they are not looked at every minute. */
+const unknown = new Set<string>()
+let linking = false
+/** A file often only names a skill. Its page is looked for on GitHub, and kept only when it can be no other. */
+async function linkSkills() {
+  if (linking) return
+  linking = true
+  const open = (n: AiNote) => n.kind === 'skill' && !n.link && !unknown.has(n.text)
+  try {
+    for (const { id } of state.items.filter((i) => i.status === 'ready' && !i.private && i.notes.some(open))) {
+      for (const { text } of itemOf(id)?.notes.filter(open) ?? []) {
+        const link = await findProject(text)
+        if (!link) { unknown.add(text); continue }
+        const item = itemOf(id)
+        if (item && !item.private) await change(id, { notes: item.notes.map((n) => (n.text === text && open(n) ? { ...n, link, found: true } : n)) })
+      }
+    }
+  } catch { /* no connection, or too many questions just now: later */ } finally { linking = false }
+}
 async function keepNotes(id: string, notes: AiNote[], noted: boolean) {
   const item = itemOf(id)
   if (!item || item.private || (notes === item.notes && !noted)) return
@@ -975,5 +1018,6 @@ export async function start() {
   if (inBackground) return
   if (onPhone) watchLock()
   addEventListener('online', () => { if (!state.refresh) pausedUntil = 0; void sortAll() })
-  setInterval(() => { if (Date.now() >= pausedUntil && (inLine().length || checks.length || unfinished())) void sortAll() }, 60_000)
+  void linkSkills()
+  setInterval(() => { void linkSkills(); if (Date.now() >= pausedUntil && (inLine().length || checks.length || unfinished())) void sortAll() }, 60_000)
 }
