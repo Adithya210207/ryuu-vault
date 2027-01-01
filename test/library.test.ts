@@ -34,7 +34,6 @@ vi.mock('../src/lib/native', () => ({
 
 const store = await import('../src/lib/store')
 const chat = await import('../src/lib/chat')
-const { standing } = await import('../src/lib/gemini')
 const { db } = await import('../src/lib/db')
 const { UNSORTED } = await import('../src/lib/types')
 const until = (test: () => boolean) => vi.waitFor(() => { if (!test()) throw new Error('not yet') }, { timeout: 4000, interval: 5 })
@@ -369,17 +368,6 @@ describe('sorting everything again', () => {
 })
 
 describe('when the Gemini limit is reached', () => {
-  it('shows about how much is left from the start, and stops when the usual limit turns out wrong', async () => {
-    const [helium, light] = [async () => (await standing())[0], async () => (await standing())[1]]
-    expect(await helium()).toMatchObject({ used: 0, limit: 20, left: 20, about: true })
-    for (let n = 1; n <= 18; n++) await store.addOwn(own(`Estimate ${n}.mp4`, `e${n}`))
-    await settled()
-    expect(await helium()).toMatchObject({ used: 18, left: 2, about: true })
-    expect(await light()).toMatchObject({ used: 18, left: 482, about: true })
-    for (let n = 19; n <= 21; n++) await store.addOwn(own(`Estimate ${n}.mp4`, `e${n}`))
-    await settled()
-    expect(await helium()).toMatchObject({ used: 21, left: undefined, about: false })
-  })
   const DAY = '{"error":{"message":"Quota exceeded for quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 12s."}}'
   const states = () => store.getState().items.map((i) => i.status).sort()
   it('keeps every file in line, asks nothing meanwhile, and goes on when the limit is back', async () => {
@@ -397,22 +385,6 @@ describe('when the Gemini limit is reached', () => {
     expect(states()).toEqual(['ready', 'ready', 'ready'])
     expect(store.getState().refresh).toBeUndefined()
     expect(phone.wake).toBe(0)
-  })
-  it('counts what was used, and knows what is left once Google has named the limit', async () => {
-    const helium = async () => (await standing())[0]
-    expect(await helium()).toMatchObject({ name: 'Gemini Helium', used: 0, left: 20, about: true })
-    await store.addOwn(own('Count one.mp4', 'u1'))
-    await settled()
-    expect(await helium()).toMatchObject({ used: 1, left: 19, about: true })
-    Object.assign(phone, { left: 0, said: '{"error":{"message":"Rate limit exceeded for model gemini-helium (limit: 20 requests per day on Free Tier). Please retry in 9h.","code":"too_many_requests"}}' })
-    await store.addOwn(own('Count two.mp4', 'u2'))
-    await until(() => !!store.getState().refresh)
-    expect(await helium()).toMatchObject({ left: 0, limit: 20, about: false })
-    expect(Math.abs((await helium()).back! - store.getState().refresh!)).toBeLessThan(1000)
-    // The next day starts again, with the limit still known.
-    phone.left = Infinity
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(store.getState().refresh! + 1000)
-    try { await store.sortAll(); expect(await helium()).toMatchObject({ used: 1, limit: 20, left: 19 }) } finally { clock.mockRestore() }
   })
   it('waits out a limit of a few moments without giving up', async () => {
     Object.assign(phone, { left: 0, said: 'Please retry in 0.05s.' })
@@ -435,7 +407,6 @@ describe('when the Gemini limit is reached', () => {
       await store.addOwn(own('Busy moment.mp4', 'b1'))
       await until(() => store.getState().items[0]?.status === 'ready')
       expect(store.getState().refresh).toBeUndefined()
-      expect((await standing())[0]).toMatchObject({ left: 0, limit: 20, about: false })
     } finally { native.gemini = real; vi.useRealTimers() }
   })
   it('uses the model the user chose, and only that one', async () => {

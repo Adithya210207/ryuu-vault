@@ -79,70 +79,6 @@ export async function limitedUntil(): Promise<number> {
   return soonest > Date.now() ? soonest : 0
 }
 
-// ---- how much of today is used
-
-/**
- * Google does not say how much is left. Ryuu counts what it asks on this device, and learns the daily limit of a model
- * from Google's own answer the first time it runs out. `out` means that Google said so today.
- * Until then it goes by USUAL.
- */
-type Usage = { day: string; models: Record<string, { used: number; out?: boolean }>; limits: Record<string, number> }
-let usage: Usage | undefined
-/** Requests a day on a free account, as read on Google's limits page in December 2026. Google publishes no list, and accounts can differ. */
-const USUAL: Record<string, number> = { 'gemini-helium': 20, 'gemini-4-hydrogen': 20, 'gemini-3.8-flash': 20, 'gemini-3.6-flash': 20, 'gemini-3.5-flash-lite': 500 }
-const watchers = new Set<() => void>()
-/** Google's day, which starts at midnight Pacific time. */
-const dayOf = (now: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now)
-
-async function today(): Promise<Usage> {
-  usage ??= (await db.get<Usage>('misc', 'usage')) ?? { day: '', models: {}, limits: {} }
-  const day = dayOf(Date.now())
-  if (usage.day !== day) usage = { ...usage, day, models: {} }
-  return usage
-}
-async function count(model: string, more: { used?: number; out?: boolean; limit?: number }) {
-  const now = await today()
-  const old = now.models[model] ?? { used: 0 }
-  usage = { ...now, models: { ...now.models, [model]: { used: old.used + (more.used ?? 0), out: more.out ?? old.out } }, limits: more.limit === undefined ? now.limits : { ...now.limits, [model]: more.limit } }
-  await db.put('misc', 'usage', usage)
-  watchers.forEach((w) => w())
-}
-/** A new key can belong to another project, with limits of its own. */
-export async function forgetUsage() { usage = { day: '', models: {}, limits: {} }; await db.put('misc', 'usage', usage); watchers.forEach((w) => w()) }
-export const watchUsage = (changed: () => void) => { watchers.add(changed); return () => { watchers.delete(changed) } }
-
-/** The daily limit in Google's "too many requests", which can name several limits at once. */
-export function dailyLimit(answer: string): number | undefined {
-  const said = /limit:\s*([\d,]+)\s*requests?\s*(?:per|\/)\s*day/i.exec(answer)?.[1]
-  if (said) return Number(said.replace(/,/g, ''))
-  let body: unknown
-  try { body = JSON.parse(answer) } catch { return undefined }
-  let found: number | undefined
-  const look = (part: unknown) => {
-    if (!part || typeof part !== 'object') return
-    const { quotaId, quotaValue } = part as { quotaId?: unknown; quotaValue?: unknown }
-    if (/requests?per_?day/i.test(String(quotaId ?? '')) && /^\d+$/.test(String(quotaValue ?? ''))) found = Number(quotaValue)
-    Object.values(part).forEach(look)
-  }
-  look(body)
-  return found
-}
-
-export type Standing = { id: string; name: string; used: number; limit?: number; left?: number; back?: number; about?: boolean }
-/** For each model in use: what was asked today, and what is left. `about` means that this goes by the usual limit, not by the user's own. */
-export async function standing(): Promise<Standing[]> {
-  const { models, limits: daily } = await today()
-  const all = await limits()
-  return (await inUse()).map((id) => {
-    const { used, out } = models[id] ?? { used: 0 }
-    // Gemini still answering past the usual limit means that this account has another one.
-    const usual = !out && used <= USUAL[id] ? USUAL[id] : undefined
-    const limit = daily[id] ?? usual
-    const until = all[id]?.until ?? 0
-    return { id, name: CHOICES.find((c) => c.id === id)?.name ?? id, used, limit, left: out ? 0 : limit === undefined ? undefined : Math.max(0, limit - used), back: out && until > Date.now() ? until : undefined, about: daily[id] === undefined && !!usual }
-  })
-}
-
 export type Input =
   | { type: 'text'; text: string }
   | { type: 'image' | 'audio' | 'document'; data: string; mime_type: string }
@@ -199,7 +135,6 @@ async function askOnce<T>(system: string, input: Input[], schema: Schema, { thin
     if (status === 0) { if (globalThis.navigator?.onLine === false) throw new GeminiProblem('offline'); problem = 'offline'; slow[model] = Date.now() + 5 * MINUTE; continue }
     if (status === 200) {
       await rest(model)
-      await count(model, { used: 1, out: false })
       try { return JSON.parse(answerText(JSON.parse(text))) as T } catch { problem = 'refused'; continue }
     }
     if (status === 401 || status === 403 || /API_KEY_INVALID/.test(text)) throw new GeminiProblem('key')
@@ -207,12 +142,9 @@ async function askOnce<T>(system: string, input: Input[], schema: Schema, { thin
       const misses = all[model]?.misses ?? 0
       const until = backAt(text, misses, Date.now())
       await rest(model, { until, misses: misses + 1 })
-      if (PER_DAY.test(text)) await count(model, { out: true, limit: dailyLimit(text) })
       limited = true
     } else {
       problem = status >= 500 ? 'busy' : 'refused'
-      // Google counts these as well.
-      await count(model, { used: 1 })
       // 504: it never answered. Otherwise Google said itself that it will not be long.
       if (status >= 500) slow[model] = Date.now() + (status === 504 ? 15 : 2) * MINUTE
     }

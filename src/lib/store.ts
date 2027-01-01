@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react'
 import { db } from './db'
 import { explain, fetchList, fetchMedia, fetchSong, findSong, look, type Preview, type SongList } from './engine'
-import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, notesIn, patiently, readFile, rehome, wholePrompt, STAY, transcribe, type Input, type Reading } from './gemini'
+import { chooseModel, chosenModel, fitting, forgetLimits, GeminiProblem, limitedUntil, notesIn, patiently, readFile, rehome, wholePrompt, STAY, transcribe, type Input, type Reading } from './gemini'
 import { brokenOff, placeFor, safeName, usefulName } from './names'
 import { findProject } from './github'
 import { joinNotes, looksMissed, sortOut, withChoices, withProjects } from './notes'
@@ -978,7 +978,6 @@ export async function setModel(id: string) {
 export async function saveKey(value: string) {
   await native.keySet({ value })
   await forgetLimits()
-  await forgetUsage()
   set({ keySaved: (await native.keySaved()).saved })
 }
 
