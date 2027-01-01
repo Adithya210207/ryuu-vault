@@ -24,7 +24,7 @@ One app for Android and Windows. No account needed.
 
 ## Install
 
-Get the files from the [latest release](https://github.com/Adithya210207/ryuu-downloader/releases/latest).
+Get the files from the [latest release](https://github.com/Adithya210207/ryuu-vault/releases/latest).
 
 | Device | File |
 |---|---|

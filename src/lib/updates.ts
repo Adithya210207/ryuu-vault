@@ -4,7 +4,7 @@ import { db } from './db'
 import { replaceEngine } from './engine'
 import { native, onPhone } from './native'
 
-const RELEASES = 'https://api.github.com/repos/Adithya210207/ryuu-downloader/releases/latest'
+const RELEASES = 'https://api.github.com/repos/Adithya210207/ryuu-vault/releases/latest'
 const DAY = 24 * 60 * 60 * 1000
 
 type Asset = { name: string; browser_download_url: string; digest?: string | null }
