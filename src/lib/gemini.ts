@@ -210,14 +210,18 @@ function choosing(themes: string[]): string {
 }
 
 /** An AI skill is something one adds to an assistant, which is not the same as a tool or what the tool can do. */
-const SKILL = 'A skill is something one adds to an AI assistant or agent so that it can do more: a Claude skill, an agent skill, a plugin, an MCP server, a custom GPT, or a project from GitHub that is installed into or run by a coding assistant such as Claude Code or Codex. Record such a thing as a skill, not as a tool. The assistant itself, a model, an app or a website is a tool. For a skill give its exact name as text, what it is used for in one short English sentence as use, and its web address as link. Copy the link exactly as it is shown, said or written in the caption, starting with https:// even if that part is not shown. If none is given, leave link empty: never make one up or complete it from memory.'
+const SKILL = [
+  'A skill is only something that is put into an AI assistant or agent so that the assistant can do more: a Claude skill, an agent skill, a plugin, an MCP server, a custom GPT, or a project that is installed into or run by a coding assistant such as Claude Code, Codex or Cursor.',
+  'Whatever people use by itself is a tool and not a skill: a program, an app, a website, a model, a generator. That it is free, open source or on GitHub does not make it a skill. When in doubt, it is a tool.',
+  'For a skill give its exact name as text, what it is used for in one short English sentence as use, and its web address as link. Copy the link exactly as it is shown, said or written in the caption, starting with https:// even if that part is not shown. It must lead to the thing itself: "on GitHub" or github.com alone is no link. If none is given, leave link empty: never make one up or complete it from memory.',
+].join('\n')
 
 /** Reads one file: name, two-line summary, theme, tags, transcript and anything about AI. */
 const NOTES = [
   'prompts, tools, features, skills: fill these lists whenever AI is used, shown or mentioned anywhere in the file, also when its subject is something else, such as studying, art or music. Leave a list empty only when there is nothing for it.',
   'prompts: everything the owner could give an AI to make or do the same. That is every prompt shown or read out, word for word; everything a person says they asked an AI for or told it to do; and the steps, settings or effects they name for making the thing. Use the words of the file itself and keep every detail. One entry for each request or each set of steps, never a summary of what the video shows. A prompt that is shown must be whole: if it never appears complete, set unsure to true.',
-  'tools: every AI tool or model named.',
-  'features: only what a named AI tool can do by itself, such as a memory, a voice mode or a new button. A request, a way of working or a list of steps is a prompt, not a feature. Praise, such as that AI is good at editing, is neither.',
+  'tools: every AI tool or model that is named, and the programs used with them, by name only. A person is not a tool: whoever asks, makes or shows something is a person, also when only a nickname is given.',
+  'features: what a named tool can do, as far as the file says so. Write the name of the tool, a colon and what it does, such as "Word Garden 2.0: grows a plant for each word". One entry for each tool and ability. A request, a way of working or a list of steps is a prompt, not a feature. General praise, such as that AI is good at editing, belongs nowhere.',
   'skills: every skill.',
 ].join('\n')
 /** A list for each kind: asked for one mixed list, Gemini leaves kinds out. */

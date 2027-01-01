@@ -4,7 +4,7 @@ import { db } from './db'
 import { explain, fetchList, fetchMedia, fetchSong, findSong, look, type Preview, type SongList } from './engine'
 import { chooseModel, chosenModel, fitting, forgetLimits, forgetUsage, GeminiProblem, limitedUntil, notesIn, readFile, rehome, STAY, transcribe, type Input, type Reading } from './gemini'
 import { brokenOff, placeFor, safeName, usefulName } from './names'
-import { joinNotes, looksMissed, withProjects } from './notes'
+import { joinNotes, looksMissed, sortOut, withChoices, withProjects } from './notes'
 import { inBackground, native, onPhone, type Ask, type Loose, type Shared } from './native'
 import { FILES, findLinks, isSound, MAIN_FOLDERS, OLD_FOLDERS, SONGS, readLink, type Link } from './sources'
 import { FAVOURITES, FIRST_SONG_THEMES, FIRST_THEMES, isLinked, UNSORTED, type AiNote, type Check, type Item, type Kind, type Moved, type SavedFile, type SongChoice, type Texts, type Want } from './types'
@@ -370,7 +370,9 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
 function mayRead(id: string) { const item = itemOf(id); if (!item || item.private) throw new Error('withdrawn') }
 
 /** Raised when files are looked at more closely than before, so that older ones can be read again. */
-const READING = 3
+const READING = 4
+/** Raised when what can be told about AI notes without Gemini has changed. */
+const NOTED = 2
 /** From here on the transcript comes from the sound alone, so it need not be made again. */
 const HEARD = 2
 /** Together with the sound, well below the 20 MB Google takes at once. */
@@ -445,7 +447,7 @@ async function sortItem(item: Item, again = false) {
   const now = itemOf(item.id)!
   await db.put('texts', item.id, { ...texts, parts: undefined, transcript: speech ?? texts.transcript, onScreen: got.onScreen } satisfies Texts)
   const words = [got.summary, texts.caption, speech ?? texts.transcript, got.onScreen].join('\n')
-  const notes = withProjects(joinNotes([], got.notes), words, got.summary)
+  const notes = withChoices(now, withProjects(sortOut(got.notes, words), words, got.summary))
   const listed = themeWith(state.themes.find((t) => same(t, got.theme)) ?? 'Other', notes)
   // A theme the user picked while Gemini was reading wins.
   const theme = now.theme === UNSORTED || (now.again !== undefined && !now.placed && listed !== 'Other') ? listed : now.theme
@@ -456,7 +458,7 @@ async function sortItem(item: Item, again = false) {
     ...(folder ? { folder } : {}), status: 'ready', problem: undefined, tries: undefined, again: undefined, read: READING, judged, summary: got.summary.trim(),
     // The user may have added tags of their own, so those from before stay.
     tags: [...new Set([...got.tags.map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 10), ...(again ? now.tags : [])])],
-    notes, noted: !looksMissed(notes, words),
+    notes, noted: looksMissed(notes, words) ? undefined : NOTED,
     suggested: listed === 'Other' && wish && !state.themes.some((t) => same(t, wish)) ? wish : undefined,
   })
 }
@@ -490,7 +492,7 @@ export async function sortAll(now = false) {
   const tried = new Set<string>()
   try {
     // In case Android stops Ryuu halfway.
-    if (inLine(now).length) await plan(Date.now() + 15 * 60_000)
+    if (inLine(now).length || unfinished()) await plan(Date.now() + 15 * 60_000)
     for (;;) {
       // Oldest first, but a file that ran into the limit before lets the others go ahead.
       const next = inLine(now).filter((i) => !tried.has(i.id)).reduce<Item | undefined>((a, b) => (a && (a.tries ?? 0) < (b.tries ?? 0) ? a : b), undefined)
@@ -526,6 +528,17 @@ export async function addTag(id: string, tag: string) {
   const item = itemOf(id)
   const word = tag.trim().toLowerCase().replace(/^#/, '')
   if (item && word && !item.tags.includes(word)) await change(id, { tags: [...item.tags, word] })
+}
+/** Puts an AI note in another list, or takes it away. Reading the file again does not change that. */
+export async function moveNote(id: string, note: AiNote, kind?: AiNote['kind']) {
+  const item = itemOf(id)
+  const at = item ? item.notes.indexOf(note) : -1
+  if (!item || at < 0 || kind === note.kind) return
+  const was = note.was ?? { kind: note.kind, text: note.text }
+  if (!kind) return change(id, { notes: item.notes.filter((n) => n !== note), dropped: [...(item.dropped ?? []), was, ...(note.was ? [{ kind: note.kind, text: note.text }] : [])] })
+  // Only a skill has a line of its own for what it does.
+  const text = note.kind === 'skill' && kind === 'feature' && note.use ? `${note.text}: ${note.use}` : note.text
+  return change(id, { notes: item.notes.map((n) => (n === note ? { ...note, kind, text, was } : n)) })
 }
 export const dropTag = (id: string, tag: string) => change(id, { tags: itemOf(id)?.tags.filter((t) => t !== tag) ?? [] })
 
@@ -610,7 +623,7 @@ async function findHomes() {
 }
 
 /** Files whose text has not been looked through a second time. */
-const unnoted = () => state.items.filter((i) => i.status === 'ready' && !i.noted && !i.private && i.files.length && !isSong(i))
+const unnoted = () => state.items.filter((i) => i.status === 'ready' && i.noted !== NOTED && !i.private && i.files.length && !isSong(i))
 /** Files the user wants read again, recordings from when the caption could end up as the transcript, and files about AI from when prompts were missed or taken for features. */
 const misread = () => state.items.filter((i) => i.status === 'ready' && !i.private && i.files.length && !isSong(i) && (i.again !== undefined || (i.read !== READING && (i.seconds ?? 0) <= STRETCH && ((/^(video|audio)$/.test(i.kind) && (i.read ?? 0) < HEARD) || i.notes.length > 0))))
 const unfinished = () => homeless().length + unnoted().length + misread().length
@@ -664,7 +677,7 @@ async function keepNotes(id: string, notes: AiNote[], noted: boolean) {
   const item = itemOf(id)
   if (!item || item.private || (notes === item.notes && !noted)) return
   const theme = themeWith(item.theme, notes, item.placed)
-  const more = { notes, noted: noted || undefined }
+  const more = { notes: withChoices(item, notes), noted: noted ? NOTED : item.noted }
   if (theme === item.theme) return change(id, more)
   // A file that cannot be moved keeps its theme, but not without its notes.
   try { await arrange(id, theme, item.title, more) } catch { await change(id, more) }
@@ -676,8 +689,9 @@ async function addProjects() {
     const item = itemOf(id)
     if (!item) continue
     const words = wordsOf(item, t)
-    const notes = withProjects(item.notes, words, item.summary)
-    await keepNotes(id, notes, !looksMissed(notes, words))
+    const notes = withProjects(sortOut(item.notes, words), words, item.summary)
+    // Looked through by Gemini before, so that need not be done again.
+    await keepNotes(id, notes, !!item.noted || !looksMissed(notes, words))
   }
 }
 /** Goes by the speech and text that were written down then, so no file is sent again. */
@@ -952,8 +966,9 @@ export async function start() {
   pausedUntil = await limitedUntil()
   if (pausedUntil && inLine().length) set({ refresh: pausedUntil })
   await takeShared()
-  // Sorting first: saving with nothing to save would report that all work is done.
-  void addProjects().finally(() => void sortAll())
+  // Waited for, and sorting first: with nothing under way, saving would report that all work is done, and the hidden page would close.
+  await addProjects().catch(() => undefined)
+  void sortAll()
   void fetchAll()
   if (inBackground) return
   if (onPhone) watchLock()

@@ -20,7 +20,9 @@ export const onThePhone = (item: { files: { path: string }[] }) => !!item.files[
 export const isLinked = (file: { path: string }) => file.path.startsWith(LINKED)
 
 /** Something about AI found in a file. `at` is in seconds. */
-export type AiNote = { kind: 'prompt' | 'tool' | 'feature' | 'skill'; text: string; at?: number; unsure?: boolean; /** What a skill is for, and where it can be found. */ use?: string; link?: string }
+export type NoteId = { kind: 'prompt' | 'tool' | 'feature' | 'skill'; text: string }
+/** `was` is there once the user has moved it: what it was before, so that reading the file again does not bring that back. */
+export type AiNote = { was?: NoteId; kind: 'prompt' | 'tool' | 'feature' | 'skill'; text: string; at?: number; unsure?: boolean; /** What a skill is for, and where it can be found. */ use?: string; link?: string }
 
 export type SongChoice = { url: string; title: string; channel: string; seconds: number }
 
@@ -57,7 +59,9 @@ export type Item = {
   /** The themes there were when Gemini last chose one, so a file in Other is looked at again when there are new ones. */
   judged?: string
   /** True once its text was looked through for AI notes a second time, or needs no second look. */
-  noted?: boolean
+  noted?: number
+  /** AI notes the user removed. */
+  dropped?: NoteId[]
   /** How carefully it was read: see READING. Missing for files read before that was counted. */
   read?: number
   /** The user wants it read again, with what they said is wrong; empty when they gave no reason or wanted everything sorted again. */

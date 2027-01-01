@@ -138,7 +138,7 @@ describe('reading a reel', () => {
     await store.setTheme(id, 'Travel')
     Object.assign(store.itemOf(id)!, { notes: [], noted: undefined })
     phone.sent.length = 0; phone.left = 0
-    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.noted).toBe(true) })
+    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.noted).toBe(2) })
     expect(phone.sent).toHaveLength(0)
     expect(store.itemOf(id)).toMatchObject({ theme: 'Travel', notes: [{ kind: 'skill', text: 'Word-Garden' }] })
   })
@@ -166,15 +166,49 @@ describe('reading a reel', () => {
   })
   it('reads files about AI from the version before once more, without listening again', async () => {
     const id = await saved()
-    await vi.waitFor(() => expect(store.itemOf(id)?.noted).toBe(true))
-    Object.assign(store.itemOf(id)!, { read: 2, notes: [{ kind: 'feature', text: 'AI-powered gardening' }] })
+    await vi.waitFor(() => expect(store.itemOf(id)?.noted).toBe(2))
+    Object.assign(store.itemOf(id)!, { read: 3, notes: [{ kind: 'feature', text: 'AI-powered gardening' }] })
     phone.sent.length = 0
     phone.answers.push({ ...read, prompts: [{ text: 'Make me a garden where each word is a plant.', unsure: false }] })
-    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.read).toBe(3) })
+    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.read).toBe(4) })
     expect(phone.sent).toHaveLength(1)
     expect(phone.sent[0]).toContain('So this turns the list')
     expect(store.itemOf(id)?.notes.map((n) => n.kind)).toEqual(['prompt', 'skill'])
     expect(await db.get('texts', id)).toMatchObject({ transcript: heard.transcript })
+  })
+  it('takes a program for a tool and not for a skill, also in files read before', async () => {
+    phone.info.description = 'Characters made with Dollmaker 2.0, a free tool. Get Dollmaker 2.0 on GitHub.'
+    const skills = [{ text: 'Dollmaker 2.0', use: 'A free tool to generate characters with AI.', link: 'https://github.com', unsure: false }]
+    phone.answers.push({ transcript: 'AI helps you a lot.' }, { ...read, summary: 'Characters made with AI.', onScreen: '', skills })
+    await store.save('https://www.instagram.com/reel/KKK/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    const { id } = store.getState().items[0]
+    const right = [{ kind: 'tool', text: 'Dollmaker 2.0' }, { kind: 'feature', text: 'Dollmaker 2.0: A free tool to generate characters with AI.' }]
+    expect(store.itemOf(id)?.notes).toMatchObject(right)
+    await until(() => !!store.itemOf(id)?.noted)
+    Object.assign(store.itemOf(id)!, { noted: true, notes: [{ kind: 'skill', text: 'Dollmaker 2.0', use: skills[0].use, link: 'https://github.com/' }] })
+    phone.sent.length = 0
+    await vi.waitFor(async () => { await store.sortAll(); expect(store.itemOf(id)?.noted).toBe(2) })
+    expect(phone.sent).toHaveLength(0)
+    expect(store.itemOf(id)?.notes).toMatchObject(right)
+  })
+  it('leaves notes where the user put them, and away when they removed them, also after reading again', async () => {
+    const found = { ...read, tools: [{ text: 'Claude Code', unsure: false }, { text: 'Nick', unsure: false }] }
+    phone.info.description = caption
+    phone.answers.push(heard, found)
+    await store.save('https://www.instagram.com/reel/LLL/')
+    await until(() => !!store.getState().items[0]?.noted)
+    const { id } = store.getState().items[0]
+    const note = (text: string) => store.itemOf(id)!.notes.find((n) => n.text.startsWith(text))!
+    await store.moveNote(id, note('Word-Garden'), 'feature')
+    await store.moveNote(id, note('Nick'))
+    const wanted = ['feature Word-Garden: Makes word games.', 'tool Claude Code']
+    const now = () => store.itemOf(id)!.notes.map((n) => `${n.kind} ${n.text}`).sort()
+    expect(now()).toEqual(wanted)
+    phone.answers.push(heard, found)
+    await store.readAgain(id)
+    await until(() => store.itemOf(id)?.again === undefined)
+    expect(now()).toEqual(wanted)
   })
   it('looks closely enough for text that is there for less than a second, and at the very end', () => {
     for (const seconds of [3, 20, 42, 60]) {
@@ -258,6 +292,17 @@ describe('sorting everything again', () => {
     phone.left = Infinity; phone.sent.length = 0
     await store.sortAll(true)
     expect(phone.sent).toHaveLength(0)
+  })
+  it('has planned to go on by itself before it starts, in case the app is swiped away', async () => {
+    await fill()
+    phone.wake = 0
+    let planned = 0
+    const reading = phone.reading
+    Object.defineProperty(phone, 'reading', { configurable: true, get: () => { planned ||= phone.wake; return reading }, set: () => {} })
+    await store.sortEverything()
+    await until(() => !again())
+    Object.defineProperty(phone, 'reading', { configurable: true, writable: true, value: reading })
+    expect(planned).toBeGreaterThan(Date.now())
   })
   it('finds a song theme again, unless the user chose it', async () => {
     const song = (id: string, more = {}) => ({ id, key: `spotify:${id}`, folder: 'Spotify', theme: 'Sad Songs', title: `Artist - ${id}`, kind: 'audio' as const, summary: 'Song by Artist.', tags: [], notes: [], status: 'ready' as const, added: 1, files: [{ path: `Spotify/Sad Songs/Artist - ${id}.m4a`, mime: 'audio/mp4', size: 1, hash: id }], ...more })

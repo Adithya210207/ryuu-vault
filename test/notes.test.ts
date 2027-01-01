@@ -17,7 +17,7 @@ describe('projects on GitHub in the text', () => {
     expect(withProjects([], 'A tidy script. github.com/example/tidy', '')).toEqual([])
   })
   it('give a skill its link and turn a tool into a skill, without doubles', () => {
-    const text = 'Claude github.com/example/Word-Garden'
+    const text = 'Claude Code github.com/example/Word-Garden'
     for (const kind of ['tool', 'skill'] as const) {
       const notes = withProjects([{ kind, text: 'Word Garden', at: 5 }], text, '')
       expect(notes).toHaveLength(1)
@@ -27,10 +27,14 @@ describe('projects on GitHub in the text', () => {
   })
 })
 
+it('a project on GitHub that is not for an assistant is a tool, with its link', () => {
+  expect(withProjects([], 'Made with AI. github.com/example/dollmaker', '')).toMatchObject([{ kind: 'tool', text: 'dollmaker', link: 'https://github.com/example/dollmaker' }])
+})
 it('a prompt that broke off is replaced by the whole one', () => {
   expect(joinNotes([{ kind: 'prompt', text: 'Make a game where I pick the', at: 21 }], [{ kind: 'prompt', text: 'Make a game where I pick the colour.' }])).toEqual([{ kind: 'prompt', text: 'Make a game where I pick the colour.', at: 21, unsure: undefined }])
 })
 it('only real web addresses count as links', () => {
+  expect(['github.com', 'https://github.com/', 'https://github.com/example'].map(goodLink)).toEqual([undefined, undefined, undefined])
   expect(['none', '', undefined].map(goodLink)).toEqual([undefined, undefined, undefined])
   expect(goodLink('example.com/a')).toBe('https://example.com/a')
 })
