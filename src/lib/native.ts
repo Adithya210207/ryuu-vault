@@ -146,7 +146,7 @@ export async function writeClipboard(text: string) {
   else await navigator.clipboard.writeText(text)
 }
 
-/** Android back button: go back a screen, or leave the app from the first one. */
+/** Android back button: leave full screen, go back a screen, or leave the app from the first one. */
 export function onBackButton() {
-  if (onPhone) void App.addListener('backButton', () => { if (location.hash.length > 2) history.back(); else void App.minimizeApp() })
+  if (onPhone) void App.addListener('backButton', () => { if (document.fullscreenElement) void document.exitFullscreen(); else if (location.hash.length > 2) history.back(); else void App.minimizeApp() })
 }

@@ -52,7 +52,7 @@ else {
       } catch { /* answered below */ }
       return new Response('Not found', { status: 404 })
     })
-    const allowed = new Set(['clipboard-read', 'clipboard-sanitized-write', 'persistent-storage'])
+    const allowed = new Set(['fullscreen', 'clipboard-read', 'clipboard-sanitized-write', 'persistent-storage'])
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(allowed.has(permission)))
     Menu.setApplicationMenu(null)
     createWindow()

@@ -150,3 +150,4 @@ main.is-chat { padding: 0; height: calc(100dvh - var(--tabs)); grid-template-row
 .code .qr { flex: none; width: min(240px, 100%); aspect-ratio: 1; border-radius: 16px; display: block; background: #fff; } .scanner { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 20px; background: var(--haze); }
 .setting.stack { flex-wrap: wrap; } .setting.stack > span { flex: 1 1 260px; }
 .saved { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.media video:fullscreen { border-radius: 0; box-shadow: none; }
