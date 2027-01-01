@@ -35,6 +35,8 @@ export type Item = {
   suggested?: string
   kind: Kind
   title: string
+  /** One of the user's favourites. */
+  starred?: boolean
   /** True once the user has typed their own title: never renamed automatically after that. */
   named?: boolean
   /** True once the user has chosen its folder or theme: never moved automatically after that. */
@@ -83,6 +85,8 @@ export type Check = { kind: 'folder' | 'theme'; name: string; songs?: boolean; s
 export type Moved = { kind: Check['kind']; name: string; was: { id: string; folder: string; theme: string }[] }
 
 export const UNSORTED = 'Unsorted'
+/** Not a theme but a view: the starred files of one level-one folder, wherever in it they are. */
+export const FAVOURITES = 'Favourites'
 export const FIRST_THEMES = [
   'AI & Tech', 'Design & Art', 'Photography & Video', 'Business & Money', 'Education', 'Health & Fitness', 'Food',
   'Travel', 'Music', 'Comedy & Entertainment', 'Fashion & Beauty', 'Motivation', 'Other',

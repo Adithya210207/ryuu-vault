@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { current, jump, next, nextLoop, playSongs, previous, seek, setShuffle, setSleep, songName, stop, timeNow, toggle, usePlayer, type Loop } from '../lib/player'
 import { useEverything } from '../lib/store'
 import { PHONE, type Item } from '../lib/types'
-import { clock, Empty, itemHash, length, Picture, Top } from './bits'
+import { clock, Empty, itemHash, length, Picture, Star, Top } from './bits'
 import { Icon } from './Icon'
 
 const clockOf = (s: number) => length(Math.floor(s)) || '0:00'
@@ -102,6 +102,7 @@ export function Playing() {
         <div className="playing-now">
           <span className="cover"><Picture item={item} /></span>
           <div className="playing-name"><h2><a href={itemHash(item.id)}>{songName(item)}</a></h2><p>{item.creator ?? `${item.folder} › ${item.theme}`}</p></div>
+          <Star item={item} />
           <Slider /><Buttons /><Sleep />
         </div>
         {list.length > 1 && <section><h3>{list.length} songs</h3><SongList items={list} onPlay={(_, n) => jump(n)} /></section>}

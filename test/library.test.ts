@@ -301,20 +301,20 @@ describe('files in Other', () => {
   })
 })
 
-describe('stars', () => {
-  it('follow a folder that gets another name, and go with it', async () => {
-    const { starOf } = store
-    for (const key of [starOf('YouTube', 'Food'), starOf('Spotify', 'Love Songs'), 'album:1']) await store.toggleStar(key)
-    await store.renameTheme('Food', 'Cooking')
-    expect(store.getState().stars).toEqual(['YouTube/Cooking', 'Spotify/Love Songs', 'album:1'])
-    await store.renameTheme('Cooking', 'Food')
-    await store.addTheme('Love Songs')
-    await store.removeTheme('Love Songs')
-    expect(store.getState().stars).toContain('Spotify/Love Songs')
-    await store.toggleStar('album:1')
-    await store.toggleStar('Spotify/Love Songs')
-    expect(store.getState().stars).toEqual(['YouTube/Food'])
-    await store.toggleStar('YouTube/Food')
+describe('favourites', () => {
+  it('only point to a file: nothing is moved, and the star stays with it', async () => {
+    await store.addOwn(own('Cake.mp4', 'fav'))
+    await settled()
+    const { id } = store.getState().items[0]
+    const before = [...phone.disk.keys()]
+    await store.setStarred(id, true)
+    expect([...phone.disk.keys()]).toEqual(before)
+    await store.setTheme(id, 'Travel')
+    await store.rename(id, 'Wedding cake')
+    expect(store.itemOf(id)).toMatchObject({ starred: true, theme: 'Travel' })
+    await store.setStarred(id, false)
+    expect(store.itemOf(id)?.starred).toBeUndefined()
+    expect(await store.addTheme('favourites')).toMatch(/already/)
   })
 })
 

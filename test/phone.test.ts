@@ -12,7 +12,7 @@ vi.mock('../src/lib/native', () => ({ onPhone: false, inBackground: false, nativ
   phoneAsk: async ({ what, ids }: { what: string; ids?: string[] }) => {
     world.asked.push(what)
     const items = world.there as Item[]
-    if (what === 'library') return { body: JSON.stringify({ themes: ['Food', 'Wishes', 'Other'], songThemes: ['Gym', 'Other'], folders: ['Trips'], stars: ['YouTube/Food'], albums: [{ id: 'al', name: 'Road', folder: 'Spotify', songs: ['a'], made: 1 }] }) }
+    if (what === 'library') return { body: JSON.stringify({ themes: ['Food', 'Wishes', 'Other'], songThemes: ['Gym', 'Other'], folders: ['Trips'], albums: [{ id: 'al', name: 'Road', folder: 'Spotify', songs: ['a'], made: 1 }] }) }
     return { body: JSON.stringify(what === 'index' ? items.map((i) => [i.id, i.changed]) : items.filter((i) => ids!.includes(i.id)).map((item) => ({ item, texts: { id: item.id, caption: '', onScreen: '', transcript: 'lemon pickle' }, thumb: 'data:image/jpeg;base64,x' }))) }
   },
   backupInfo: async () => ({ folder: 'B', free: world.free }),
@@ -101,7 +101,7 @@ describe('the backup on the PC', () => {
     expect(world.pc.size).toBe(3)
   })
   it('brings everything back into an empty library', async () => {
-    world.there = [clip('g', { theme: 'Wishes', summary: 'A greeting.' }), clip('h')]
+    world.there = [clip('g', { starred: true, theme: 'Wishes', summary: 'A greeting.' }), clip('h')]
     await phone.syncPhone(); await phone.setBackup(true); await until(() => world.pc.size === 2); await saved()
     world.pc.delete('YouTube/Food/Clip h.mov')
     await phone.unlinkPhone()
@@ -109,7 +109,7 @@ describe('the backup on the PC', () => {
     expect(await phone.restore()).toBe(1)
     expect(store.getState().items[0]).toMatchObject({ title: 'Clip g', theme: 'Wishes', summary: 'A greeting.', files: [{ path: 'YouTube/Wishes/Clip g.mov' }] })
     expect(store.getState().themes).toEqual(expect.arrayContaining(['Wishes', 'Music', 'Other']))
-    expect(store.getState().stars).toContain('YouTube/Food')
+    expect(store.getState().items[0].starred).toBe(true)
     expect(await phone.restore()).toBe(0)
     store.getState().items.length = 0
   })

@@ -7,6 +7,7 @@ import { App } from './ui/App'
 import { startChat } from './lib/chat'
 import { inBackground, onBackButton } from './lib/native'
 import { startAlbums } from './lib/albums'
+import { startDoor } from './lib/door'
 import { startPlayer } from './lib/player'
 import { startPhone } from './lib/phone'
 import { start } from './lib/store'
@@ -19,6 +20,7 @@ if (!inBackground) {
   void startUpdates()
   void startPhone()
   void startAlbums()
+  void startDoor()
   void startPlayer()
   createRoot(document.getElementById('root')!).render(<App />)
 }

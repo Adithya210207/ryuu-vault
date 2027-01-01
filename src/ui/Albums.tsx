@@ -19,7 +19,7 @@ export function Albums({ folder }: { folder: string }) {
     <section><h2>Albums</h2>
       {naming && <NameForm label="Album name" action="Create" onClose={() => setNaming(false)}
         onSave={async (name) => { const { id, problem } = await addAlbum(folder, name); if (id) go(albumHash(id)); return problem }} />}
-      <Places word="song" places={albums.map((a) => ({ name: a.name, items: songsIn(a), href: albumHash(a.id), star: `album:${a.id}` }))}><li><button onClick={() => setNaming(true)}><span className="fold new"><Icon name="plus" size={28} /></span><b>New album</b></button></li></Places>
+      <Places word="song" places={albums.map((a) => ({ name: a.name, items: songsIn(a), href: albumHash(a.id) }))}><li><button onClick={() => setNaming(true)}><span className="fold new"><Icon name="plus" size={28} /></span><b>New album</b></button></li></Places>
     </section>
   )
 }

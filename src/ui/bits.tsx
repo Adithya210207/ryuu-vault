@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode
 import { db } from '../lib/db'
 import { native, readClipboard } from '../lib/native'
 import { findLinks } from '../lib/sources'
-import { addOwn, closeMoved, save, say, toggleStar, undoMoved, useProgress, useStore } from '../lib/store'
+import { addOwn, closeMoved, save, say, setStarred, undoMoved, useProgress, useStore } from '../lib/store'
 import { onThePhone, type Item, type Kind } from '../lib/types'
 import { Icon, type IconName } from './Icon'
 
@@ -181,19 +181,18 @@ export function Fold({ items }: { items: Item[] }) {
   return <span className="fold">{shown.map((i) => <span className="sheet" key={i.id}><Picture item={i} /></span>)}<span className="front" /></span>
 }
 
-/** Marks a second-level folder or an album as a favourite; those come first. */
-function Star({ star, name }: { star: string; name: string }) {
-  const on = useStore().stars.includes(star)
-  return <button className="icon-btn star" aria-pressed={on} aria-label={on ? `Remove the star from ${name}` : `Star ${name}`} title={on ? 'Favourite' : 'Add to favourites'} onClick={() => void toggleStar(star)}><Icon name="star" size={20} /></button>
+/** Makes a file a favourite. What is on the phone is starred on the phone. */
+export function Star({ item }: { item: Item }) {
+  const on = !!item.starred
+  return <button className="icon-btn star" aria-pressed={on} aria-label={on ? 'Remove from Favourites' : 'Add to Favourites'} title={on ? 'In Favourites' : 'Add to Favourites'}
+    onClick={() => { if (onThePhone(item)) say('This file is on your phone. Star it there.'); else void setStarred(item.id, !on).then(() => say(on ? 'Removed from Favourites' : `Added to Favourites in ${item.folder}`)) }}><Icon name="star" size={20} /></button>
 }
 
-type Place = { name: string; items: Item[]; href: string; star?: string }
-/** One level of the library: sources on the first page, themes inside a source. Favourites first, the rest as it was. */
-export function Places({ places, word = 'file', children }: { places: Place[]; word?: string; children?: ReactNode }) {
-  const { stars } = useStore()
-  const last = (p: Place) => Number(!p.star || !stars.includes(p.star))
-  return <ul className="places">{[...places].sort((a, b) => last(a) - last(b)).map((p) => <li key={p.href}><a href={p.href}><Fold items={p.items} /><b>{p.name}</b><small>{p.items.length ? count(p.items.length, word) : 'Empty'}</small></a>{p.star && <Star star={p.star} name={p.name} />}</li>)}{children}</ul>
-}
+type Place = { name: string; items: Item[]; href: string; star?: boolean }
+/** One level of the library: sources on the first page, themes inside a source. `star` marks the Favourites folder. */
+export const Places = ({ places, word = 'file', children }: { places: Place[]; word?: string; children?: ReactNode }) => (
+  <ul className="places">{places.map((p) => <li key={p.href}><a href={p.href}><Fold items={p.items} /><b>{p.star && <Icon name="star" size={17} />}{p.name}</b><small>{p.items.length ? count(p.items.length, word) : 'Empty'}</small></a></li>)}{children}</ul>
+)
 
 /** A name typed in place, with whatever is wrong with it said underneath. */
 export function NameForm({ first = '', action, label, onSave, onClose }: { first?: string; action: string; label: string; onSave: (name: string) => Promise<string | undefined>; onClose: (saved?: string) => void }) {

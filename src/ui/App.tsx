@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from 'react'
+import { useDoor } from '../lib/door'
 import { usePlayer } from '../lib/player'
 import { useStore } from '../lib/store'
 import { Add } from './Add'
 import { AlbumPage } from './Albums'
 import { Toast, useWide } from './bits'
 import { Chat } from './Chat'
+import { LockScreen } from './Door'
 import { Icon, type IconName } from './Icon'
 import { ItemView } from './ItemView'
 import { Folder, Home } from './Library'
@@ -20,7 +22,9 @@ export function App() {
   const { ready } = useStore()
   const wide = useWide()
   const { songs } = usePlayer()
-  if (!ready) return null
+  const door = useDoor()
+  if (!ready || !door.ready) return null
+  if (door.shut) return <LockScreen />
   const parts = rest.map((p) => { try { return decodeURIComponent(p) } catch { return p } })
   const screen = page === 'f' ? <Folder folder={parts[0]} theme={parts[1]} />
     : page === 'i' ? <ItemView key={parts.join('/')} id={parts[0]} at={Number(parts[1]) || undefined} />

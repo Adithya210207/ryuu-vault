@@ -6,6 +6,7 @@ import { restore } from '../lib/phone'
 import { addTheme, lockNow, setLock, removeTheme, renameTheme, saveKey, say, setModel, sortAll, useStore } from '../lib/store'
 import { checkForUpdate, installUpdate, readInfo, renewEngine, useUpdates } from '../lib/updates'
 import { clock, Confirm, count, Moves, Top } from './bits'
+import { DoorSettings } from './Door'
 import { Icon } from './Icon'
 import { LaptopLink, PhoneLink } from './Link'
 
@@ -132,6 +133,7 @@ export function Settings() {
       {onPhone ? <LaptopLink /> : <PhoneLink />}
       <Themes />
       <Themes songs />
+      <DoorSettings />
       {onPhone && <Lock />}
       <section className="panel"><h2>Where files are kept</h2><div className="setting"><span><small>{folder}</small></span>
         {!onPhone && <button className="pill" onClick={() => void native.chooseFolder().then(readInfo, (e: Error) => say(e.message))}>Change folder</button>}</div><Restore /></section>

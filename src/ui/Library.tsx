@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { isSong } from '../lib/albums'
 import { quickSearch } from '../lib/chat'
-import { addFolder, allFolders, answerSuggestion, removeFolder, renameFolder, starOf, useEverything, useStore } from '../lib/store'
+import { addFolder, allFolders, answerSuggestion, removeFolder, renameFolder, useEverything, useStore } from '../lib/store'
 import { FILES, SONGS } from '../lib/sources'
-import { UNSORTED, type Item } from '../lib/types'
+import { FAVOURITES, UNSORTED, type Item } from '../lib/types'
 import { Albums } from './Albums'
 import { clock, Confirm, count, Empty, folderHash, go, Grid, Moves, NameForm, PasteBar, Places, Top } from './bits'
 import { Files } from './Files'
@@ -82,7 +82,7 @@ export function Folder({ folder, theme }: { folder: string; theme?: string }) {
   const [asking, setAsking] = useState(false)
   const own = !theme && folders.includes(folder)
   const music = folder === SONGS || folder === 'Audio'
-  const inside = items.filter((i) => i.folder === folder && i.files.length && (!theme || i.theme === theme))
+  const inside = items.filter((i) => i.folder === folder && i.files.length && (!theme || (theme === FAVOURITES ? i.starred : i.theme === theme)))
   const branch = grow(items, folder === SONGS ? songThemes : themes).find((b) => b.folder === folder)
   return (
     <>
@@ -96,9 +96,9 @@ export function Folder({ folder, theme }: { folder: string; theme?: string }) {
       {music && inside.some(isSong) && <PlayAll items={inside.filter(isSong)} />}
       {music && !theme && <Albums folder={folder} />}
       {music && !theme && inside.length > 0 && <h2>Themes</h2>}
-      {!inside.length ? <Empty icon="folder" title="Nothing here yet"><p>{own ? `Open any file and choose “${folder}” under Folder to move it here.` : folder === FILES ? 'Files you add from this device go here by themselves.' : 'Links you save from here go in by themselves.'}</p></Empty>
+      {!inside.length ? <Empty icon={theme === FAVOURITES ? 'star' : 'folder'} title="Nothing here yet"><p>{theme === FAVOURITES ? `Open any file in ${folder} and tap the star. It shows here too, and stays where it is.` : own ? `Open any file and choose “${folder}” under Folder to move it here.` : folder === FILES ? 'Files you add from this device go here by themselves.' : 'Links you save from here go in by themselves.'}</p></Empty>
         : theme ? <Files key={`${folder}/${theme}`} items={inside} />
-        : <Places places={branch!.themes.map((t) => ({ name: t.theme, items: t.items, href: folderHash(folder, t.theme), star: starOf(folder, t.theme) }))} />}
+        : <Places places={[{ name: FAVOURITES, items: inside.filter((i) => i.starred), href: folderHash(folder, FAVOURITES), star: true }, ...branch!.themes.map((t) => ({ name: t.theme, items: t.items, href: folderHash(folder, t.theme) }))]} />}
     </>
   )
 }

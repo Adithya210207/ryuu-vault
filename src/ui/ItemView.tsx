@@ -6,7 +6,7 @@ import { SONGS } from '../lib/sources'
 import { addTag, allFolders, chooseSong, dropTag, moveIn, remove, rename, retry, say, setFolder, setPrivate, setTheme, sortAll, stop, themesFor, unlock, useEverything } from '../lib/store'
 import { isLinked, LINKED, onThePhone, PHONE, type Item, type SavedFile, type Texts } from '../lib/types'
 import { InAlbums } from './Albums'
-import { Confirm, Empty, folderHash, go, length, size, status, Top, usePicture } from './bits'
+import { Confirm, Empty, folderHash, go, length, size, Star, status, Top, usePicture } from './bits'
 import { Icon } from './Icon'
 import { NoteList } from './Notes'
 import { SongPlayer } from './Player'
@@ -106,6 +106,7 @@ export function ItemView({ id, at }: { id: string; at?: number }) {
   return (
     <div className="item">
       <Top title={item.folder} back>
+        {has && <Star item={item} />}
         {has && !away && <button className="icon-btn" aria-label="Share" onClick={() => act(native.share({ paths: item.files.map((f) => f.path) }))}><Icon name="share" /></button>}
         {!away && <button className="icon-btn" aria-label="Delete" onClick={() => setAsking(true)}><Icon name="trash" /></button>}
       </Top>

@@ -79,6 +79,8 @@ export type Native = {
   /** Android: whether this phone has a fingerprint, face or screen lock to ask for. */
   lockReady(): Promise<{ ready: boolean }>
   unlock(o: { title: string }): Promise<{ ok: boolean }>
+  /** Android: no picture of the app in the list of recent apps. */
+  hidePreview(o: { on: boolean }): Promise<void>
 
   // ---- playing songs, on the phone: Android's own player, which goes on with the screen off
   playSongs(o: { songs: { id: string; path: string; title: string; artist: string }[]; index: number; shuffle: boolean; loop: string }): Promise<unknown>
@@ -169,6 +171,7 @@ export async function writeClipboard(text: string) {
   else await navigator.clipboard.writeText(text)
 }
 
+export const leave = () => { if (onPhone) void App.minimizeApp() }
 /** Something that the back button ends first, such as choosing files. */
 let before: (() => void) | undefined
 export const backFirst = (work?: () => void) => { before = work }

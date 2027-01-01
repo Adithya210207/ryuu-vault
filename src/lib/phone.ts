@@ -18,8 +18,8 @@ const shown = (i: Item) => i.files.length > 0 && !(i.private && getState().lock)
 const stampOf = (i: Item) => i.changed ?? i.added
 
 /** Only what the laptop shows. Where a file is kept on the phone stays on the phone. */
-const light = ({ id, key, url, folder, theme, kind, title, creator, seconds, summary, tags, notes, files, pictured, private: hidden, added, ...i }: Item): Item => ({
-  id, key, url, folder, theme, kind, title, creator, seconds, summary, tags, notes, pictured, private: hidden, added, status: 'ready', changed: i.changed ?? added,
+const light = ({ id, key, url, folder, theme, kind, title, creator, seconds, summary, tags, notes, files, pictured, private: hidden, starred, added, ...i }: Item): Item => ({
+  id, key, url, folder, theme, kind, title, creator, seconds, summary, tags, notes, pictured, private: hidden, starred, added, status: 'ready', changed: i.changed ?? added,
   files: files.map((f, n) => ({ ...f, path: `${PHONE}${id}/${n}`, ending: /\.([a-z0-9]{1,8})$/i.exec(f.path)?.[1] })),
 })
 
@@ -28,8 +28,8 @@ export async function answerTo(ask: Ask): Promise<unknown> {
   if (ask.what === 'index') return items.filter(shown).map((i) => [i.id, stampOf(i)])
   if (ask.what === 'library') {
     await albumsReady()
-    const { themes, songThemes, folders, stars } = getState()
-    return { themes, songThemes, folders, stars, albums: getAlbums() }
+    const { themes, songThemes, folders } = getState()
+    return { themes, songThemes, folders, albums: getAlbums() }
   }
   if (ask.what === 'file') {
     const file = items.find((i) => i.id === ask.ids?.[0] && shown(i))?.files[ask.n ?? 0]
@@ -194,7 +194,7 @@ export async function startPhone() {
 
 // ---- bringing a backup back
 
-type Saved = { ryuu: number; items: Item[]; texts: Texts[]; themes?: string[]; songThemes?: string[]; folders?: string[]; stars?: string[]; albums?: Album[] }
+type Saved = { ryuu: number; items: Item[]; texts: Texts[]; themes?: string[]; songThemes?: string[]; folders?: string[]; albums?: Album[] }
 /** Reads the list that lies next to the files of a backup, after the user has copied both into the Ryuu folder. Gives how many files came back. */
 export async function restore(): Promise<number> {
   let saved: Saved

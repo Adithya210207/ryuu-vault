@@ -172,6 +172,14 @@ public class RyuuPlugin extends Plugin {
         }).authenticate(new BiometricPrompt.PromptInfo.Builder().setTitle(call.getString("title", "Ryuu Vault")).setAllowedAuthenticators(OWNER).setConfirmationRequired(false).build()));
     }
 
+    /** Screenshots still work; only the small picture among the recent apps is left out. */
+    @PluginMethod
+    public void hidePreview(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity != null && Build.VERSION.SDK_INT >= 33) activity.runOnUiThread(() -> activity.setRecentsScreenshotEnabled(!Boolean.TRUE.equals(call.getBoolean("on", false))));
+        call.resolve();
+    }
+
     // ---- playing songs
 
     private Music music;

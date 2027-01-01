@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { addSong, isSong, useAlbums } from '../lib/albums'
 import { backFirst, native, onPhone } from '../lib/native'
-import { allFolders, remove, say, setFolder, setPrivate, setTheme, themesFor, useEverything, useStore } from '../lib/store'
+import { allFolders, remove, say, setFolder, setPrivate, setStarred, setTheme, themesFor, useEverything, useStore } from '../lib/store'
 import { isLinked, onThePhone, type Item, type Kind } from '../lib/types'
 import { Card, Confirm, count, usePages } from './bits'
 import { Icon } from './Icon'
@@ -79,6 +79,7 @@ function Chosen({ items, all, onAll, onDone }: { items: Item[]; all: Item[]; onA
         {pick('Theme', themes.map((t) => [t, t]), (t) => void each((i) => setTheme(i.id, t), `${n} moved to ${t}.`))}
         {pick('Folder', allFolders({ items: everything, folders }).map((f) => [f, f]), (f) => void each((i) => setFolder(i.id, f), `${n} moved to ${f}.`))}
         {items.length > 0 && items.every(isSong) && albums.length > 0 && pick('Album', albums.map((a) => [a.id, a.name]), (id) => void each((i) => addSong(id, i.id), `${count(items.length, 'song')} added to ${albums.find((a) => a.id === id)?.name}.`))}
+        <button className="pill" disabled={none} onClick={() => { const on = !items.every((i) => i.starred); void each((i) => setStarred(i.id, on), on ? `${n} added to Favourites.` : `${n} removed from Favourites.`) }}><Icon name="star" />{items.length && items.every((i) => i.starred) ? 'Unstar' : 'Favourite'}</button>
         {onPhone && <button className="pill" disabled={none} onClick={() => void native.share({ paths: items.flatMap((i) => i.files.map((f) => f.path)) }).catch((e: Error) => say(e.message))}><Icon name="share" />Share</button>}
         <button className="pill" disabled={none} onClick={() => { const on = !items.every((i) => i.private); void each((i) => setPrivate(i.id, on), on ? `${n} marked private.` : `${n} no longer private.`) }}><Icon name="lock" />{items.length && items.every((i) => i.private) ? 'Not private' : 'Private'}</button>
         <button className="pill" disabled={none} onClick={() => setAsking(true)}><Icon name="trash" />Delete</button>
