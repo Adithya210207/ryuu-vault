@@ -1,0 +1,14 @@
+{
+  "appId": "app.ryuu.downloader",
+  "appName": "Ryuu Vault",
+  "webDir": "dist",
+  "backgroundColor": "#97d6fb",
+  "android": {
+    "backgroundColor": "#97d6fb"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "LIGHT"
+    }
+  }
+}

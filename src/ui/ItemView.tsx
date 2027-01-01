@@ -1,0 +1,101 @@
+import { useEffect, useState } from 'react'
+import { native, writeClipboard } from '../lib/native'
+import { addTag, allFolders, chooseSong, dropTag, moveIn, remove, rename, retry, say, setFolder, setPrivate, setTheme, sortAll, stop, useEverything } from '../lib/store'
+import { isLinked, LINKED, onThePhone, PHONE, UNSORTED, type Item, type SavedFile } from '../lib/types'
+import { Confirm, Empty, folderHash, go, length, size, status, Top, usePicture } from './bits'
+import { Icon } from './Icon'
+import { NoteList } from './Notes'
+
+function Media({ file, poster }: { file: SavedFile; poster?: string }) {
+  const [url, setUrl] = useState('')
+  const [gone, setGone] = useState(false)
+  const [tries, setTries] = useState(0)
+  useEffect(() => { void native.address({ path: file.path }).then((r) => setUrl(tries ? `${r.url}?${tries}` : r.url)) }, [file.path, tries])
+  if (gone && file.path.startsWith(PHONE)) return <div className="notice"><p>This file is on your phone, which did not answer. Keep both on the same Wi-Fi, with the laptop link turned on in Ryuu Vault on the phone.</p><button className="pill solid" onClick={() => { setUrl(''); setGone(false); setTries(tries + 1) }}>Try again</button></div>
+  if (gone) return poster && import.meta.env.DEV ? <img src={poster} alt="" /> : <p className="notice">{isLinked(file) ? 'This file was moved or deleted outside Ryuu. Add it again to find it.' : 'This file is no longer in its folder.'}</p>
+  if (!url) return null
+  if (file.mime.startsWith('video/')) return <video src={url} poster={poster} controls playsInline preload="metadata" onError={() => setGone(true)} />
+  if (file.mime.startsWith('image/')) return <img src={url} alt="" onError={() => setGone(true)} />
+  if (file.mime.startsWith('audio/')) return <><span className="cover">{poster ? <img src={poster} alt="" /> : <Icon name="music" size={48} />}</span><audio src={url} controls preload="metadata" onError={() => setGone(true)} /></>
+  return <div className="document"><Icon name="file" size={48} /></div>
+}
+
+/** The folder of an own file, the way a file manager shows it. */
+const placeOf = (path: string) => path.slice(LINKED.length).replace(/^\/storage\/emulated\/\d+\//, '').replace(/[\\/][^\\/]*$/, '') || 'its folder'
+
+/** Files on the phone come without a file name. */
+const ENDINGS: Record<string, string> = { 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'video/quicktime': 'mov', 'video/x-matroska': 'mkv', 'text/plain': 'txt', 'image/jpeg': 'jpg' }
+
+const act = (work: Promise<unknown>) => void work.catch((e: Error) => say(e.message))
+
+function Title({ item }: { item: Item }) {
+  const [text, setText] = useState<string>()
+  if (text === undefined) return <div className="title-line"><h2>{item.title}</h2><button className="icon-btn" aria-label="Rename" onClick={() => setText(item.title)}><Icon name="edit" /></button></div>
+  return (
+    <form className="title-line" onSubmit={(e) => { e.preventDefault(); act(Promise.resolve(rename(item.id, text))); setText(undefined) }}>
+      <input className="field" value={text} onChange={(e) => setText(e.target.value)} aria-label="New name" autoFocus /><button className="pill solid">Rename</button><button type="button" className="pill" onClick={() => setText(undefined)}>Cancel</button>
+    </form>
+  )
+}
+
+export function ItemView({ id }: { id: string }) {
+  const { items, themes, folders, progress, link } = useEverything()
+  const [asking, setAsking] = useState(false)
+  const [moving, setMoving] = useState(false)
+  const [tag, setTag] = useState('')
+  const item = items.find((i) => i.id === id)
+  const picture = usePicture(item)
+  if (!item) return <><Top title="File" back /><Empty icon="file" title="This file is not in your library" /></>
+  const now = status(item, progress[id])
+  const has = item.files.length > 0
+  const own = item.files.find(isLinked)
+  const away = onThePhone(item)
+  return (
+    <div className="item">
+      <Top title={item.folder} back>
+        {has && !away && <button className="icon-btn" aria-label="Share" onClick={() => act(native.share({ paths: item.files.map((f) => f.path) }))}><Icon name="share" /></button>}
+        {!away && <button className="icon-btn" aria-label="Delete" onClick={() => setAsking(true)}><Icon name="trash" /></button>}
+      </Top>
+      <div className="item-body">
+        {has && <div className={item.files.length > 1 ? 'media many' : 'media'}>{item.files.map((f) => <figure key={f.hash}><Media file={f} poster={picture} /></figure>)}</div>}
+        <div className="about">
+          {away ? <div className="title-line"><h2>{item.title}</h2></div> : <Title item={item} />}
+          <p className="crumbs"><a href={folderHash(item.folder)}>{item.folder}</a> › <a href={folderHash(item.folder, item.theme)}>{item.theme}</a></p>
+          {now && <div className="notice"><p>{now}</p>
+            {item.status === 'failed' && <button className="pill solid" onClick={() => void retry(id)}>Try again</button>}
+            {item.status === 'downloading' && <button className="pill" onClick={() => act(stop(id))}>Stop</button>}
+            {item.status === 'unsorted' && !item.private && <button className="pill" onClick={() => void sortAll(true)}>Sort now</button>}
+          </div>}
+          {item.status === 'choose' && <ul className="choices">{item.choices?.map((c) => <li key={c.url}><button onClick={() => void chooseSong(id, c)}><b>{c.title}</b><small>{c.channel} · {length(c.seconds)}</small></button></li>)}</ul>}
+          {item.summary && <p className="summary">{item.summary}</p>}
+          {away && item.tags.length > 0 && <div className="tags">{item.tags.map((t) => <span key={t} className="tag">{t}</span>)}</div>}
+          {has && !away && <>
+            <label className="setting"><span>Folder</span><select value={item.folder} onChange={(e) => act(Promise.resolve(setFolder(id, e.target.value)))}>{allFolders({ items, folders }).map((f) => <option key={f}>{f}</option>)}</select></label>
+            <label className="setting"><span>Theme</span><select value={item.theme} onChange={(e) => act(Promise.resolve(setTheme(id, e.target.value)))}>{item.theme === UNSORTED && <option>{UNSORTED}</option>}{themes.map((t) => <option key={t}>{t}</option>)}</select></label>
+            <div className="tags" aria-label="Tags">{item.tags.map((t) => <button key={t} className="tag" aria-label={`Remove tag ${t}`} title="Remove tag" onClick={() => void dropTag(id, t)}>{t}<Icon name="close" size={12} /></button>)}
+              <form onSubmit={(e) => { e.preventDefault(); void addTag(id, tag); setTag('') }}><input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="Add tag" aria-label="Add tag" /></form></div>
+          </>}
+          {item.notes.length > 0 && <section><h3>AI Notes</h3><NoteList item={item} /></section>}
+          {has && !away && <label className="setting"><span><b>Private</b><small>Never sent to Gemini. You can still search its name and caption.</small></span><input type="checkbox" role="switch" checked={!!item.private} onChange={(e) => void setPrivate(id, e.target.checked)} /></label>}
+          <dl>
+            {item.creator && <><dt>From</dt><dd>{item.creator}</dd></>}
+            {item.seconds && <><dt>Length</dt><dd>{length(item.seconds)}</dd></>}
+            {has && <><dt>Size</dt><dd>{size(item.files.reduce((n, f) => n + f.size, 0))}</dd></>}
+            {away && <><dt>Kept on</dt><dd>{link?.name ?? 'Your phone'}</dd></>}
+            {own && <><dt>Kept in</dt><dd>{placeOf(own.path)}</dd></>}
+            <dt>Saved</dt><dd>{new Date(item.added).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</dd>
+          </dl>
+          <div className="row">
+            {own && <button className="pill" onClick={() => setMoving(true)}><Icon name="folder" />Move to Ryuu folder</button>}
+            {has && <button className="pill" onClick={() => act(native.open({ path: item.files[0].path, name: `${item.title}.${ENDINGS[item.files[0].mime] ?? item.files[0].mime.split('/')[1]}` }))}><Icon name="external" />Open in another app</button>}
+            {item.url && <button className="pill" onClick={() => void writeClipboard(item.url!).then(() => say('Link copied'))}><Icon name="copy" />Copy link</button>}
+          </div>
+        </div>
+      </div>
+      {asking && <Confirm title={own ? 'Remove from Ryuu?' : has ? 'Delete this file?' : 'Remove this link?'} text={own ? `“${item.title}” will leave your Ryuu library. The file itself stays in ${placeOf(own.path)}.` : has ? `“${item.title}” will be deleted from this device. This cannot be undone.` : 'The link will be removed from your library.'} yes={has && !own ? 'Delete' : 'Remove'}
+        onYes={() => { act(remove(id)); go('#/') }} onClose={() => setAsking(false)} />}
+      {moving && own && <Confirm calm title="Move this file?" text={`It will move from ${placeOf(own.path)} to the Ryuu folder, under ${item.folder} / ${item.theme}. Apps that look for it in its old place, such as a chat it came from, will not find it any more.`} yes="Move"
+        onYes={() => act(Promise.resolve(moveIn(id)).then(() => say('Moved to the Ryuu folder')))} onClose={() => setMoving(false)} />}
+    </div>
+  )
+}

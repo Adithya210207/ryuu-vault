@@ -1,0 +1,315 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+/** A pretend phone: an in-memory disk, a link that always works, and a Gemini that answers as told. */
+const phone = vi.hoisted(() => ({
+  disk: new Map<string, string>(), stores: new Map<string, Map<string, unknown>>(), key: true, status: 200, reading: {} as Record<string, unknown>,
+  sent: [] as string[], answers: [] as unknown[], next: 0, info: {} as Record<string, unknown>, bytes: 'a', fail: '', said: '', wake: 0, left: Infinity, gone: [] as string[],
+}))
+vi.mock('../src/lib/db', () => {
+  const s = (name: string) => { if (!phone.stores.has(name)) phone.stores.set(name, new Map()); return phone.stores.get(name)! }
+  return { db: { get: async (n: string, k: string) => s(n).get(k), put: async (n: string, k: string, v: unknown) => s(n).set(k, structuredClone(v)), all: async (n: string) => [...s(n).values()], remove: async (n: string, k: string) => s(n).delete(k) } }
+})
+vi.mock('../src/lib/native', () => ({
+  onPhone: false, inBackground: false,
+  native: {
+    ask: async () => { if (phone.fail) throw new Error(phone.fail); return { out: JSON.stringify(phone.info) } },
+    download: async () => ({ files: [{ temp: `t${phone.next++}`, name: '001.mp4', mime: 'video/mp4', size: 5, hash: phone.bytes }] }),
+    place: async ({ temp, path }: { temp: string; path: string }) => { if (phone.disk.has(path)) throw new Error('A file with this name already exists'); phone.disk.set(path, temp) },
+    move: async ({ from, to }: { from: string; to: string }) => { if (phone.disk.has(to)) throw new Error('A file with this name already exists'); phone.disk.set(to, phone.disk.get(from)!); phone.disk.delete(from) },
+    remove: async ({ path }: { path: string }) => { phone.disk.delete(path) },
+    missing: async ({ paths }: { paths: string[] }) => ({ paths: paths.filter((p) => phone.gone.includes(p)) }), wakeAt: async ({ at }: { at: number }) => { phone.wake = at },
+    discard: async () => {}, busy: async () => {}, take: async () => ({ shared: [] }), finished: async () => {}, picture: async () => ({ data: 'x' }), cancel: async () => {},
+    length: async () => ({ seconds: 20 }), sound: async () => ({ data: 'c291bmQ=' }), frames: async () => ({ frames: [{ at: 1, data: 'x' }] }), read: async () => ({ data: 'x' }),
+    keySaved: async () => ({ saved: phone.key }), keySet: async () => {}, addListener: () => {},
+    gemini: async ({ body }: { body: string }) => {
+      phone.sent.push(body)
+      if (phone.left-- <= 0) return { status: 429, text: phone.said }
+      const answer = phone.answers.length ? phone.answers.shift() : phone.reading
+      return { status: phone.status, text: JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(answer) }] }] }) }
+    },
+  },
+}))
+
+const store = await import('../src/lib/store')
+const chat = await import('../src/lib/chat')
+const { UNSORTED } = await import('../src/lib/types')
+const until = (test: () => boolean) => vi.waitFor(() => { if (!test()) throw new Error('not yet') }, { timeout: 4000, interval: 5 })
+const own = (name: string, hash: string, mime = 'video/mp4') => [{ temp: `t${phone.next++}`, name, mime, size: 1, hash }]
+const settled = () => until(() => store.getState().items.every((i) => ['ready', 'unsorted', 'failed'].includes(i.status)))
+
+beforeEach(async () => {
+  for (const i of [...store.getState().items]) await store.remove(i.id)
+  phone.disk.clear(); phone.sent.length = 0; phone.answers.length = 0
+  Object.assign(phone, { key: true, status: 200, bytes: 'a', fail: '', said: '', wake: 0, left: Infinity, gone: [], info: { title: 'Video by someone', description: 'Perfect pasta 🍝 #food', channel: 'chef', duration: 20, formats: [{}], thumbnail: 't' } })
+  phone.reading = { title: 'Pasta in ten minutes', summary: 'Quick tomato pasta.', theme: 'Food', tags: ['Pasta', 'pasta'], transcript: 'boil the water', onScreen: '', notes: [] }
+  await store.saveKey('k')
+  await store.sortAll(true)
+})
+
+describe('saving a link', () => {
+  it('files it by source and theme, named after its caption', async () => {
+    await store.save('https://www.instagram.com/reel/AAA/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    expect([...phone.disk.keys()]).toEqual(['Instagram Reels/Food/Perfect pasta.mp4'])
+    expect(store.getState().items[0]).toMatchObject({ summary: 'Quick tomato pasta.', tags: ['pasta'], theme: 'Food' })
+  })
+  it('names it from the summary when the caption is useless', async () => {
+    phone.info.description = '🔥🔥 #viral'
+    await store.save('https://www.instagram.com/reel/BBB/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    expect([...phone.disk.keys()]).toEqual(['Instagram Reels/Food/Pasta in ten minutes.mp4'])
+  })
+  it('keeps one copy of a link, and of an identical file from another link', async () => {
+    await store.save('https://www.instagram.com/reel/CCC/')
+    await settled()
+    await store.save('https://instagram.com/reel/CCC/?igsh=1')
+    expect(store.getState().items).toHaveLength(1)
+    await store.save('https://x.com/a/status/1')
+    await until(() => store.getState().items.length === 1 && phone.disk.size === 1)
+  })
+  it('keeps a failed link with its reason, and tries again', async () => {
+    phone.fail = 'Instagram sent an empty media response'
+    await store.save('https://www.instagram.com/reel/DDD/')
+    await until(() => store.getState().items[0]?.status === 'failed')
+    expect(store.getState().items[0].problem).toMatch(/private/)
+    phone.fail = ''
+    await store.retry(store.getState().items[0].id)
+    await until(() => store.getState().items[0]?.status === 'ready')
+  })
+})
+
+describe('when Gemini cannot be used', () => {
+  it('still saves, waits in Unsorted, then sorts itself', async () => {
+    phone.key = false
+    await store.addOwn(own('Trip to Goa.mp4', 'g'))
+    await until(() => !!store.getState().items[0]?.problem)
+    expect([...phone.disk.keys()]).toEqual([`My Videos/${UNSORTED}/Trip to Goa.mp4`])
+    phone.key = true
+    await store.sortAll(true)
+    expect([...phone.disk.keys()]).toEqual(['My Videos/Food/Trip to Goa.mp4'])
+  })
+  it('never sends a private file', async () => {
+    phone.key = false
+    await store.addOwn(own('Passport scan.mp4', 'p'))
+    await until(() => !!store.getState().items[0]?.problem)
+    await store.setPrivate(store.getState().items[0].id, true)
+    phone.key = true
+    await store.sortAll(true)
+    expect(phone.sent).toHaveLength(0)
+    phone.answers.push({ words: [] }, { text: 'None', files: [], changes: [] })
+    const got = await chat.answer([{ role: 'user', text: 'passport' }])
+    expect(got.items).toEqual([store.getState().items[0].id])
+    expect(phone.sent[1]).not.toContain('Passport scan')
+  })
+})
+
+describe('when the Gemini limit is reached', () => {
+  const DAY = '{"error":{"message":"Quota exceeded for quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 12s."}}'
+  const states = () => store.getState().items.map((i) => i.status).sort()
+  it('keeps every file in line, asks nothing meanwhile, and goes on when the limit is back', async () => {
+    Object.assign(phone, { left: 1, said: DAY })
+    for (const n of [1, 2, 3]) await store.addOwn(own(`Recipe number ${n}.mp4`, `q${n}`))
+    await until(() => !!store.getState().refresh && phone.wake > Date.now() + 60_000)
+    expect(states()).toEqual(['ready', 'unsorted', 'unsorted'])
+    expect(phone.wake).toBe(store.getState().refresh)
+    const asked = phone.sent.length
+    await store.sortAll()
+    expect(phone.sent).toHaveLength(asked)
+    phone.left = Infinity
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(store.getState().refresh! + 1000)
+    try { await store.sortAll() } finally { clock.mockRestore() }
+    expect(states()).toEqual(['ready', 'ready', 'ready'])
+    expect(store.getState().refresh).toBeUndefined()
+    expect(phone.wake).toBe(0)
+  })
+  it('waits out a limit of a few moments without giving up', async () => {
+    Object.assign(phone, { left: 0, said: 'Please retry in 0.05s.' })
+    await store.addOwn(own('Short wait.mp4', 'q4'))
+    await until(() => phone.sent.length >= 2)
+    phone.left = Infinity
+    await until(() => store.getState().items[0].status === 'ready')
+  })
+  it('does not send a file that was made private during the wait', async () => {
+    Object.assign(phone, { left: 0, said: 'Please retry in 0.05s.' })
+    await store.addOwn(own('Bank letter.mp4', 'q5'))
+    await until(() => phone.sent.length >= 2)
+    await store.setPrivate(store.getState().items[0].id, true)
+    phone.left = Infinity
+    await until(() => store.getState().items[0].status === 'unsorted')
+    expect(phone.sent).toHaveLength(2)
+    expect(store.getState().items[0].problem).toBeUndefined()
+  })
+})
+
+describe('own files', () => {
+  const mine = (path: string, hash: string) => [{ temp: '', linked: `linked:${path}`, name: path.split('/').pop()!, mime: 'video/mp4', size: 1, hash }]
+  it('stay where they are, whatever happens to them in Ryuu', async () => {
+    await store.addOwn(mine('/DCIM/Goa walk.mp4', 'l1'))
+    await settled()
+    const [item] = store.getState().items
+    expect(item).toMatchObject({ folder: 'My Videos', theme: 'Food', files: [{ path: 'linked:/DCIM/Goa walk.mp4' }] })
+    phone.disk.set('linked:/DCIM/Goa walk.mp4', 'original')
+    await store.rename(item.id, 'Another name')
+    await store.setTheme(item.id, 'Travel')
+    await store.remove(item.id)
+    expect([...phone.disk.keys()]).toEqual(['linked:/DCIM/Goa walk.mp4'])
+  })
+  it('move only when asked, leaving one file', async () => {
+    phone.disk.set('linked:/DCIM/Goa walk.mp4', 'original')
+    await store.addOwn(mine('/DCIM/Goa walk.mp4', 'l2'))
+    await settled()
+    await store.moveIn(store.getState().items[0].id)
+    expect([...phone.disk.entries()]).toEqual([['My Videos/Food/Goa walk.mp4', 'original']])
+  })
+  it('are found again after the user moved them', async () => {
+    await store.addOwn(mine('/DCIM/a.mp4', 'l3'))
+    await settled()
+    phone.gone = ['linked:/DCIM/a.mp4']
+    await store.addOwn(mine('/Trips/a.mp4', 'l3'))
+    await until(() => store.getState().items.length === 1 && store.getState().items[0].files[0].path === 'linked:/Trips/a.mp4')
+  })
+})
+
+describe('themes', () => {
+  it('moves files along when a theme is renamed or removed', async () => {
+    await store.addOwn(own('Dosa recipe.mp4', 'd'))
+    await settled()
+    expect(await store.addTheme('music')).toMatch(/already/)
+    expect(await store.renameTheme('Food', 'Cooking')).toBeUndefined()
+    expect([...phone.disk.keys()]).toEqual(['My Videos/Cooking/Dosa recipe.mp4'])
+    await store.removeTheme('Cooking')
+    expect([...phone.disk.keys()]).toEqual(['My Videos/Other/Dosa recipe.mp4'])
+    await store.addTheme('Food')
+  })
+  it('offers a new theme and waits for a yes', async () => {
+    Object.assign(phone.reading, { theme: 'Other', newTheme: 'Gardening' })
+    await store.addOwn(own('Growing tomatoes.mp4', 't'))
+    await settled()
+    const [item] = store.getState().items
+    expect(item).toMatchObject({ theme: 'Other', suggested: 'Gardening' })
+    expect(store.getState().themes).not.toContain('Gardening')
+    await store.answerSuggestion(item.id, true)
+    expect([...phone.disk.keys()]).toEqual(['My Videos/Gardening/Growing tomatoes.mp4'])
+  })
+  it('never writes over a file it does not know', async () => {
+    phone.disk.set('My Videos/Food/Dosa recipe.mp4', 'someone else')
+    await store.addOwn(own('Dosa recipe.mp4', 'd2'))
+    await settled()
+    expect(phone.disk.get('My Videos/Food/Dosa recipe.mp4')).toBe('someone else')
+    expect(phone.disk.has('My Videos/Food/Dosa recipe [2].mp4')).toBe(true)
+  })
+})
+
+describe('own level-one folders', () => {
+  it('come after the main ones, which are there from the start', async () => {
+    const main = ['YouTube', 'YouTube Shorts', 'Instagram Reels', 'Instagram Posts', 'Audio', 'My Songs', 'My Videos', 'My Posts']
+    expect(store.allFolders()).toEqual(main)
+    expect(await store.addFolder('youtube')).toMatch(/already/)
+    await store.addFolder('College')
+    await store.addOwn(own('Notes.pdf', 'pdf', 'application/pdf'))
+    await settled()
+    expect(store.allFolders()).toEqual([...main, 'College', 'Documents'])
+    await store.removeFolder('College')
+  })
+  it('can be made, filled, renamed, and only removed when empty', async () => {
+    await store.addOwn(own('Dosa recipe.mp4', 'f1'))
+    await settled()
+    const { id } = store.getState().items[0]
+    expect(await store.addFolder('My Videos')).toMatch(/already/)
+    expect(await store.addFolder('College')).toBeUndefined()
+    expect(store.allFolders()).toContain('College')
+    await store.setFolder(id, 'College')
+    expect([...phone.disk.keys()]).toEqual(['College/Food/Dosa recipe.mp4'])
+    await store.removeFolder('College')
+    expect(store.allFolders()).toContain('College')
+    expect(await store.renameFolder('College', 'Campus')).toBeUndefined()
+    expect([...phone.disk.keys()]).toEqual(['Campus/Food/Dosa recipe.mp4'])
+    await store.remove(id)
+    await store.removeFolder('Campus')
+    expect(store.allFolders()).not.toContain('Campus')
+  })
+})
+
+describe('a new folder or theme fills itself', () => {
+  const two = async () => {
+    await store.addOwn(own('Dosa recipe.mp4', 'n1'))
+    await settled()
+    await store.addOwn(own('Goa beach walk.mp4', 'n2'))
+    await settled()
+    phone.sent.length = 0
+  }
+  const idOf = (title: string) => store.getState().items.find((i) => i.title === title)!.id
+  it('moves what fits, and can undo it for good', async () => {
+    await two()
+    phone.answers.push({ files: [1, 77] })
+    await store.addFolder('Trips')
+    await until(() => !!store.getState().moved)
+    expect([...phone.disk.keys()].sort()).toEqual(['My Videos/Food/Dosa recipe.mp4', 'Trips/Food/Goa beach walk.mp4'])
+    await store.undoMoved()
+    expect([...phone.disk.keys()].sort()).toEqual(['My Videos/Food/Dosa recipe.mp4', 'My Videos/Food/Goa beach walk.mp4'])
+    await store.removeFolder('Trips')
+    phone.answers.push({ files: [1] })
+    await store.addTheme('Beaches')
+    await until(() => !!store.getState().moved)
+    // The walk was put back by hand, so only the other file was offered.
+    expect(phone.sent.at(-1)).not.toContain('Goa beach walk')
+    await store.closeMoved()
+    await store.removeTheme('Beaches')
+  })
+  it('leaves private files and files placed by hand alone', async () => {
+    await two()
+    await store.setPrivate(idOf('Goa beach walk'), true)
+    await store.setTheme(idOf('Dosa recipe'), 'Travel')
+    await store.addTheme('Cooking')
+    await until(() => /No saved file/.test(store.getState().message?.text ?? ''))
+    expect(phone.sent).toHaveLength(0)
+    await store.removeTheme('Cooking')
+  })
+  it('waits when Gemini cannot be used, then does it', async () => {
+    await two()
+    phone.key = false
+    await store.addFolder('Kitchen')
+    await until(() => /when Gemini works again/.test(store.getState().message?.text ?? ''))
+    phone.key = true
+    phone.answers.push({ files: [2] })
+    await store.sortAll(true)
+    await until(() => !!store.getState().moved)
+    expect([...phone.disk.keys()]).toContain('Kitchen/Food/Dosa recipe.mp4')
+    await store.closeMoved()
+  })
+  it('sends a later file straight to a folder it clearly fits', async () => {
+    phone.reading.folder = 'Kitchen'
+    await store.addOwn(own('Idli batter.mp4', 'n5'))
+    await settled()
+    expect([...phone.disk.keys()]).toEqual(['Kitchen/Food/Idli batter.mp4'])
+    phone.reading.folder = 'none of these'
+    await store.addOwn(own('Vada batter.mp4', 'n6'))
+    await settled()
+    expect([...phone.disk.keys()]).toContain('My Videos/Food/Vada batter.mp4')
+  })
+})
+
+describe('chat', () => {
+  it('shows the files Gemini chose, and changes nothing without a yes', async () => {
+    await store.addOwn(own('Dosa recipe.mp4', 'd3'))
+    await settled()
+    const id = store.getState().items[0].id
+    phone.answers.push({ words: ['dosa', 'தோசை'] }, { text: 'I suggest moving it.', files: [1, 99], changes: [{ type: 'theme', file: 1, value: 'travel' }, { type: 'theme', file: 1, value: 'Nonsense' }] })
+    const thread = await chat.send('move the dosa video to travel')
+    await until(() => phone.answers.length === 0 && (phone.stores.get('threads')?.get(thread) as { messages: unknown[] }).messages.length === 2)
+    const { messages } = phone.stores.get('threads')!.get(thread) as { messages: { at: number; items: string[]; proposals: unknown[] }[] }
+    expect(messages[1].items).toEqual([id])
+    expect(messages[1].proposals).toHaveLength(1)
+    expect(store.getState().items[0].theme).toBe('Food')
+    await chat.decide(thread, messages[1].at, 0, true)
+    expect([...phone.disk.keys()]).toEqual(['My Videos/Travel/Dosa recipe.mp4'])
+  })
+  it('falls back to words when the limit is reached', async () => {
+    await store.addOwn(own('Dosa recipe.mp4', 'd4'))
+    await settled()
+    phone.status = 429
+    const got = await chat.answer([{ role: 'user', text: 'find dosa' }])
+    expect(got.items).toHaveLength(1)
+    expect(got.text).toMatch(/limit/)
+  })
+})

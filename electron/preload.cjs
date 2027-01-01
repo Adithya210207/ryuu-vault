@@ -1,0 +1,14 @@
+// The only bridge between the page and Windows: the calls listed in src/lib/native.ts, nothing else.
+const { contextBridge, ipcRenderer } = require('electron')
+
+const CALLS = ['ask', 'download', 'fetchFile', 'fetchText', 'cancel', 'place', 'move', 'remove', 'discard', 'missing', 'sound', 'frames', 'read', 'picture', 'length',
+  'pick', 'open', 'share', 'address', 'keySaved', 'keySet', 'gemini', 'updateEngine', 'installUpdate', 'info', 'chooseFolder', 'take', 'finished', 'busy', 'wakeAt',
+  'linked', 'linkOffer', 'linkSeek', 'linkAccept', 'unlink', 'phoneHello', 'phoneAsk']
+
+const desktop = Object.fromEntries(CALLS.map((name) => [name, async (options) => {
+  const { value, error } = await ipcRenderer.invoke('ryuu', name, options)
+  if (error !== undefined) throw new Error(error)
+  return value
+}]))
+desktop.addListener = (event, got) => { if (event === 'progress') ipcRenderer.on('progress', (_e, data) => got(data)) }
+contextBridge.exposeInMainWorld('ryuuDesktop', desktop)
