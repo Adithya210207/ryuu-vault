@@ -3,11 +3,11 @@ import type { Item } from '../src/lib/types'
 
 /** The page without a screen: Android closes it as soon as it says that it has finished. */
 const calls = vi.hoisted(() => [] as string[])
-const item = (id: string): Item => ({ id, key: id, folder: 'Files', theme: 'Travel', kind: 'photo', title: `Photo ${id}`, summary: 'About', tags: [], notes: [], files: [{ path: `${id}.jpg`, mime: 'image/jpeg', size: 1, hash: id }], status: 'ready', read: 5, added: 1, again: '' })
+const item = (id: string): Item => ({ id, key: id, folder: 'Files', theme: 'Travel', kind: 'photo', title: `Photo ${id}`, summary: 'About', tags: [], notes: [], files: [{ path: `${id}.jpg`, mime: 'image/jpeg', size: 1, hash: id }], status: 'ready', added: 1, again: '' })
 // Tests never ask the real GitHub.
 vi.stubGlobal('fetch', async () => new Response('{}', { status: 403 }))
 vi.mock('../src/lib/db', () => {
-  const stores: Record<string, Map<string, unknown>> = { items: new Map(['a', 'b'].map((id) => [id, item(id)])), texts: new Map(), misc: new Map(), thumbs: new Map() }
+  const stores: Record<string, Map<string, unknown>> = { items: new Map([item('a'), item('b'), { ...item('left'), read: 5 }].map((i) => [i.id, i])), texts: new Map(), misc: new Map(), thumbs: new Map() }
   const slow = () => new Promise((r) => setTimeout(r, 2))
   return { db: { get: async (n: string, k: string) => { await slow(); return stores[n].get(k) }, put: async (n: string, k: string, v: unknown) => { stores[n].set(k, v) }, all: async (n: string) => [...stores[n].values()], remove: async () => {} } }
 })
@@ -23,5 +23,8 @@ it('finishes what was left when the app was swiped away before it says that it i
   await vi.waitFor(() => expect(calls).toContain('finished'))
   expect(calls.filter((c) => c === 'gemini')).toHaveLength(2)
   expect(calls.indexOf('finished')).toBeGreaterThan(calls.lastIndexOf('gemini'))
-  expect(store.getState().items.every((i) => i.summary === 'New.' && i.again === undefined)).toBe(true)
+  expect(['a', 'b'].map((id) => store.itemOf(id)?.summary)).toEqual(['New.', 'New.'])
+  // What an older version had put in line for sorting everything again is left as it is.
+  expect(store.itemOf('left')?.summary).toBe('About')
+  expect(store.getState().items.every((i) => i.again === undefined)).toBe(true)
 })

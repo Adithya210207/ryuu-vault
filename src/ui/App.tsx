@@ -12,6 +12,7 @@ import { ItemView } from './ItemView'
 import { Folder, Home } from './Library'
 import { Notes } from './Notes'
 import { PlayerBar, Playing } from './Player'
+import { Safe } from './Safe'
 import { Settings } from './Settings'
 
 const useHash = () => useSyncExternalStore((l) => { addEventListener('hashchange', l); return () => removeEventListener('hashchange', l) }, () => location.hash)
@@ -45,7 +46,7 @@ export function App() {
   return (
     <div className={`app${wide ? ' wide' : ''}${bar ? ' has-player' : ''}`}>
       {wide && <aside><p className="brand"><img src="./icon.png" alt="" />Ryuu Vault</p>{tabs}</aside>}
-      <main className={page === 'chat' ? 'is-chat' : undefined}>{screen}</main>
+      <main className={page === 'chat' ? 'is-chat' : undefined}><Safe at={[page, ...parts].join('/')}>{screen}</Safe></main>
       {bar && <PlayerBar />}
       {!wide && tabs}
       <Toast />

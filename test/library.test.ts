@@ -290,80 +290,28 @@ describe('reading a reel', () => {
   })
 })
 
-describe('sorting everything again', () => {
-  const again = () => store.getState().items.filter((i) => i.again !== undefined).length
-  const fill = async () => {
-    for (const n of [1, 2, 3, 4]) await store.addOwn(own(`Clip number ${n}.mp4`, `r${n}`))
+describe('reading one file again', () => {
+  it('copes with an answer that leaves things out', async () => {
+    phone.answers.push({}, { summary: 'Only this.', theme: 'Food' })
+    await store.addOwn(own('Sparse answer.mp4', 'w0'))
     await settled()
-    await vi.waitFor(() => expect(store.getState().items.every((i) => i.noted)).toBe(true))
-    const [a, b, c, d] = store.getState().items.map((i) => i.id)
-    await store.setTheme(a, 'Travel')
-    await store.rename(b, 'My own name')
-    await store.setPrivate(c, true)
-    phone.sent.length = 0
-    phone.reading = { ...phone.reading, title: 'Another title', summary: 'Sorted again.', theme: 'Education' }
-    return { a, b, c, d }
-  }
-  it('sends every file but the private ones, and keeps what the user chose', async () => {
-    const { a, b, c, d } = await fill()
-    expect(store.costOfAll()).toEqual({ files: 3, requests: 3 })
-    await store.sortEverything()
-    await until(() => !again())
-    expect(phone.sent).toHaveLength(3)
-    expect(store.itemOf(a)).toMatchObject({ theme: 'Travel', summary: 'Sorted again.' })
-    expect(store.itemOf(b)).toMatchObject({ title: 'My own name', theme: 'Education' })
-    expect(store.itemOf(c)).toMatchObject({ summary: 'Quick tomato pasta.', theme: 'Food' })
-    expect(store.itemOf(d)).toMatchObject({ theme: 'Education', status: 'ready' })
-    await until(() => store.getState().message?.text === 'All files have been sorted again.')
+    const item = store.getState().items[0]
+    expect(item).toMatchObject({ status: 'ready', summary: 'Only this.', theme: 'Food', tags: [], notes: [] })
+    expect(await db.get('texts', item.id)).toMatchObject({ transcript: '', onScreen: '' })
   })
-  it('goes on where it was when the limit is back, and can be stopped', async () => {
-    await fill()
-    Object.assign(phone, { left: 1, said: 'GenerateRequestsPerDay' })
-    await store.sortEverything()
-    await until(() => !!store.getState().refresh)
-    expect(again()).toBe(2)
-    expect(store.getState().items.every((i) => i.status === 'ready')).toBe(true)
-    phone.left = 1
-    await store.sortAll(true)
-    await until(() => again() === 1 && !!store.getState().refresh)
-    await store.stopEverything()
-    expect(again()).toBe(0)
-    phone.left = Infinity; phone.sent.length = 0
-    await store.sortAll(true)
-    expect(phone.sent).toHaveLength(0)
-  })
-  it('has planned to go on by itself before it starts, in case the app is swiped away', async () => {
-    await fill()
+  it('is planned to go on by itself before it starts, in case the app is swiped away', async () => {
+    await store.addOwn(own('Swiped.mp4', 'w1'))
+    await settled()
+    await vi.waitFor(() => expect(store.getState().items[0].noted).toBeTruthy())
     phone.wake = 0
     let planned = 0
     const reading = phone.reading
     Object.defineProperty(phone, 'reading', { configurable: true, get: () => { planned ||= phone.wake; return reading }, set: () => {} })
-    await store.sortEverything()
-    await until(() => !again())
+    const { id } = store.getState().items[0]
+    await store.readAgain(id)
+    await until(() => store.itemOf(id)?.again === undefined)
     Object.defineProperty(phone, 'reading', { configurable: true, writable: true, value: reading })
     expect(planned).toBeGreaterThan(Date.now())
-  })
-  it('lets what the user asks for meanwhile go first', async () => {
-    const { a, d } = await fill()
-    const real = phone.reading
-    const order: string[] = []
-    Object.defineProperty(phone, 'reading', { configurable: true, get: () => { order.push(/says what is wrong/.test(phone.sent.at(-1)!) ? 'asked' : 'rest'); if (order.length === 1) void store.readAgain(d, 'Look again'); return real }, set: () => {} })
-    await store.sortEverything()
-    await until(() => !again())
-    Object.defineProperty(phone, 'reading', { configurable: true, writable: true, value: real })
-    // The one under way is finished first; the next is the one just asked for (its sound, then the rest of it).
-    expect(order.indexOf('asked')).toBeLessThanOrEqual(2)
-    expect(store.itemOf(a)?.summary).toBe('Sorted again.')
-  })
-  it('finds a song theme again, unless the user chose it', async () => {
-    const song = (id: string, more = {}) => ({ id, key: `spotify:${id}`, folder: 'Spotify', theme: 'Sad Songs', title: `Artist - ${id}`, kind: 'audio' as const, summary: 'Song by Artist.', tags: [], notes: [], status: 'ready' as const, added: 1, files: [{ path: `Spotify/Sad Songs/Artist - ${id}.m4a`, mime: 'audio/mp4', size: 1, hash: id }], ...more })
-    const songs = [song('one'), song('two', { placed: true })]
-    for (const s of songs) { store.getState().items.push(s); phone.disk.set(s.files[0].path, s.id) }
-    expect(store.costOfAll()).toEqual({ files: 1, requests: 1 })
-    phone.reading = { places: [{ file: 1, theme: 'Love Songs' }] }
-    await store.sortEverything()
-    await until(() => !again())
-    expect([store.itemOf('one')?.theme, store.itemOf('two')?.theme]).toEqual(['Love Songs', 'Sad Songs'])
   })
 })
 

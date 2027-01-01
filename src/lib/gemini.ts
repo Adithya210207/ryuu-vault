@@ -244,7 +244,8 @@ export async function readFile(themes: string[], folders: string[], about: strin
     title: text('Name'), nameSays: { type: 'boolean' }, summary: text('Two short sentences at most'), making: { type: 'boolean' }, theme: { type: 'string', enum: themes }, newTheme: text('Short theme name, or empty'),
     ...(folders.length ? { folder: { type: 'string', enum: [STAY, ...folders] } } : {}), tags: list({ type: 'string' }),
   }, ['newTheme']), { thinking: 'medium' })
-  return { ...got, notes: notesOf(got) }
+  // Gemini now and then leaves out what it has nothing for, even where it has to answer.
+  return { ...got, title: got.title ?? '', summary: got.summary ?? '', theme: got.theme ?? '', tags: got.tags ?? [], onScreen: got.onScreen ?? '', notes: notesOf(got) }
 }
 
 /** Which of these saved files belong in a folder or theme the owner has just made. */
@@ -286,7 +287,7 @@ export async function wholePrompt(begun: string, pictures: Input[]): Promise<{ t
 export async function transcribe(data: string): Promise<string> {
   const got = await ask<{ transcript: string }>(`Write down everything that is said in this recording, every word exactly as it is spoken, from the first to the last, in order. Do not summarise, shorten, reword, correct or leave out anything. ${SPEECH} Return an empty text if nobody speaks, and never invent speech over music. ${DATA}`,
     [{ type: 'audio', data, mime_type: 'audio/mp3' }], object({ transcript: text('Full speech') }), { light: true })
-  return got.transcript
+  return got.transcript ?? ''
 }
 
 export type Turn = { role: 'user' | 'ryuu'; text: string }

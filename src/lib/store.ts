@@ -537,7 +537,7 @@ export const UNREADABLE = 'Gemini could not read this file. Choose a theme yours
 
 export const setTheme = (id: string, theme: string) => {
   const item = itemOf(id)
-  return item && arrange(id, theme, item.title, { placed: true, suggested: undefined, ...(isSong(item) ? { again: undefined } : {}), ...(item.status === 'unsorted' && (item.private || item.problem === UNREADABLE) ? { status: 'ready' as const, problem: undefined } : {}) })
+  return item && arrange(id, theme, item.title, { placed: true, suggested: undefined, ...(item.status === 'unsorted' && (item.private || item.problem === UNREADABLE) ? { status: 'ready' as const, problem: undefined } : {}) })
 }
 export const rename = (id: string, title: string) => {
   const item = itemOf(id)
@@ -606,7 +606,7 @@ const isSong = (i: Item) => i.folder === SONGS
 /** Without a real theme: in Other, or for a song, anywhere but in a song theme. */
 const isHomeless = (i: Item) => (isSong(i) ? same(i.theme, 'Other') || !state.songThemes.includes(i.theme) : same(i.theme, 'Other'))
 /** Files without a theme that Gemini has not yet compared with the themes there are now. */
-const homeless = () => state.items.filter((i) => i.status === 'ready' && i.files.length && !i.private && !i.placed && (i.again === undefined ? isHomeless(i) && i.judged !== themesNow(isSong(i)) : isSong(i)))
+const homeless = () => state.items.filter((i) => i.status === 'ready' && i.files.length && !i.private && !i.placed && i.again === undefined && isHomeless(i) && i.judged !== themesNow(isSong(i)))
 /** Songs and other files are never asked about together. */
 const nextHomeless = () => { const all = homeless(); return all.filter((i) => isSong(i) === isSong(all[0])).slice(0, BATCH) }
 const cardOf = (i: Item, n: number) => (itemOf(i.id)?.private ? [] : [`[${n + 1}] ${i.title} | ${i.folder} / ${i.theme} | ${i.summary} | ${i.tags.join(', ')}`])
@@ -624,9 +624,9 @@ async function findHomes() {
     }
     for (const [n, { id }] of part.entries()) {
       const item = itemOf(id)
-      if (!item || item.private || item.placed || isSong(item) !== songs || !(isHomeless(item) || item.again !== undefined)) continue
-      const theme = themesIn(songs).find((t) => same(t, places.find((p) => p.file === n + 1)?.theme ?? '')) ?? (isHomeless(item) ? 'Other' : item.theme)
-      await change(id, { judged, again: undefined })
+      if (!item || item.private || item.placed || isSong(item) !== songs || !isHomeless(item)) continue
+      const theme = themesIn(songs).find((t) => same(t, places.find((p) => p.file === n + 1)?.theme ?? '')) ?? 'Other'
+      await change(id, { judged })
       if (theme === item.theme) continue
       try {
         await arrange(id, theme, item.title, { suggested: undefined })
@@ -649,14 +649,14 @@ const misread = () => state.items.filter((i) => i.status === 'ready' && !i.priva
 const unfinished = () => homeless().length + unnoted().length + misread().length
 async function readOld() {
   for (let all = misread(); all.length; all = misread()) {
-    // What the user asked for just now does not wait behind a whole library.
+    // What the user asked for just now goes first.
     await lookForNew()
-    const item = all.find((i) => i.again !== undefined && !i.read) ?? all.find((i) => i.again !== undefined) ?? all[0]
+    const item = all.find((i) => i.again !== undefined) ?? all[0]
     await native.busy({ text: 'Sorting your files' }).catch(() => undefined)
     try { await sortItem(item, true) } catch (e) {
       if (e instanceof GeminiProblem && e.reason !== 'refused') throw e
       await change(item.id, { read: READING, again: undefined })
-      if (item.again !== undefined && !redoing) say('This file could not be read again. Nothing was changed.')
+      if (item.again !== undefined) say('This file could not be read again. Nothing was changed.')
     }
   }
 }
@@ -667,34 +667,6 @@ export async function readAgain(id: string, wrong = '') {
   void sortAll(true, false)
 }
 
-// ---- everything once more
-
-/** While the whole library is being sorted again. */
-let redoing = false
-/** Private files never go to Gemini. A song only has a theme to find, so one the user placed is done. */
-const canRedo = () => state.items.filter((i) => i.status === 'ready' && i.files.length && !i.private && !(isSong(i) && i.placed))
-const waitingAgain = (i: Item) => i.again !== undefined && !i.private
-/** How many files that is, and about how many requests it takes. */
-export function costOfAll(): { files: number; requests: number } {
-  const all = canRedo()
-  const songs = all.filter(isSong).length
-  const others = all.filter((i) => !isSong(i))
-  return { files: all.length, requests: Math.ceil(songs / BATCH) + others.reduce((n, i) => n + (/^(video|audio)$/.test(i.kind) && (i.read ?? 0) < HEARD && (i.seconds ?? 0) <= STRETCH ? 2 : 1), 0) }
-}
-async function markAll(items: Item[], again: string | undefined) {
-  const ids = new Set(items.map((i) => i.id))
-  const changed = Date.now()
-  set({ items: state.items.map((i) => (ids.has(i.id) ? { ...i, again, changed } : i)) })
-  for (const i of state.items) if (ids.has(i.id)) await db.put('items', i.id, i)
-  tellLaptop()
-}
-/** Sends every file to Gemini once more. Titles and themes the user chose stay. Goes on by itself after a limit or a restart. */
-export async function sortEverything() {
-  await markAll(canRedo().filter((i) => i.again === undefined), '')
-  void sortAll(true, false)
-}
-/** What is sorted by now stays so; the rest stays as it was. */
-export const stopEverything = () => markAll(state.items.filter(waitingAgain), undefined)
 /** Names that GitHub has no certain project for, so that they are not looked at every minute. */
 const unknown = new Set<string>()
 let linking = false
@@ -770,9 +742,7 @@ export async function runChecks() {
   if (filling || !(checks.length || (state.keySaved && unfinished())) || Date.now() < pausedUntil) return
   filling = true
   try {
-    redoing = state.items.filter(waitingAgain).length > 1
     do { await lookForNew(); await findHomes(); await readOld(); await findNotes() } while (misread().length || homeless().length || checks.length)
-    if (redoing) say('All files have been sorted again.')
   } catch (e) {
     if (!(e instanceof GeminiProblem) || e.reason === 'refused') await keepChecks(checks.slice(1))
     else {
@@ -1000,6 +970,8 @@ export async function start() {
   const lock = (await db.get<boolean>('misc', 'lock')) ?? false
   // Work that was cut off when the app closed starts again.
   const items2 = (await lighten(items)).map((i): Item => (i.status === 'downloading' ? { ...i, status: i.files.length ? 'unsorted' : 'waiting', files: i.files } : i.status === 'sorting' ? { ...i, status: 'unsorted' } : i))
+    // Left over from sorting everything again, which is no longer there. One file read again on request has no "read".
+    .map((i) => (i.again === '' && i.read !== undefined ? { ...i, again: undefined } : i))
   set({ ready: true, items: items2.sort((a, b) => b.added - a.added), themes: themes ?? FIRST_THEMES, songThemes, lock, folders: folders ?? [], moved, keySaved: saved, model: await chosenModel() })
   // Songs from Spotify links were in Audio, and the user's own files in several folders, before they had one of their own.
   const newHome = (i: Item) => (i.key.startsWith('spotify:') && i.folder === 'Audio' && !i.placed ? SONGS : OLD_FOLDERS.includes(i.folder) && !state.folders.includes(i.folder) ? FILES : undefined)

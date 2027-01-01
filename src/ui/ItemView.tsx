@@ -85,8 +85,8 @@ function Words({ item }: { item: Item }) {
   const part = (name: string, text: string) => (
     <details className="words"><summary>{name}</summary><p>{text}</p><button className="pill" onClick={() => void writeClipboard(text).then(() => say(`${name} copied`))}><Icon name="copy" />Copy</button></details>
   )
-  const said = texts?.transcript.trim()
-  const shown = texts?.onScreen.trim()
+  const said = texts?.transcript?.trim()
+  const shown = texts?.onScreen?.trim()
   return <>{said ? part('Transcript', said) : texts && heard && <p className="hint">No transcript: Gemini heard nobody speaking in this file.</p>}{shown && part('Text in the picture', shown)}</>
 }
 
