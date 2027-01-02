@@ -117,6 +117,9 @@ export async function patiently<T>(work: () => Promise<T>, most = 90_000): Promi
   }
 }
 
+/** Whether Google answers at all. If so, a line that broke has to do with that one file, which may not hold up the others. An empty question costs nothing. */
+const reached = async () => (await native.gemini({ seconds: 20, body: '{}' })).status > 0
+
 async function askOnce<T>(system: string, input: Input[], schema: Schema, { thinking = 'low', light = false }: { thinking?: 'low' | 'medium'; light?: boolean } = {}): Promise<T> {
   if (!(await native.keySaved()).saved) throw new GeminiProblem('key')
   const all = await limits()
@@ -134,7 +137,7 @@ async function askOnce<T>(system: string, input: Input[], schema: Schema, { thin
       response_format: { type: 'text', mime_type: 'application/json', schema }, generation_config: { thinking_level: thinking },
     }) })
     // A line that broke while waiting is not the same as no internet: the next model may well answer.
-    if (status === 0) { if (globalThis.navigator?.onLine === false) throw new GeminiProblem('offline'); problem = 'offline'; slow[model] = Date.now() + 5 * MINUTE; continue }
+    if (status === 0) { if (globalThis.navigator?.onLine === false) throw new GeminiProblem('offline'); problem = (await reached()) ? 'busy' : 'offline'; slow[model] = Date.now() + 5 * MINUTE; continue }
     if (status === 200) {
       await rest(model)
       try { return JSON.parse(answerText(JSON.parse(text))) as T } catch { problem = 'refused'; continue }

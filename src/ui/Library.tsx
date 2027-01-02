@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { isSong } from '../lib/albums'
 import { quickSearch } from '../lib/chat'
 import { childrenOf, isIn, atOf, sameAt } from '../lib/inside'
-import { addFolder, addInside, allFolders, answerSuggestion, insideAll, removeFolder, removeInside, renameFolder, renameInside, useEverything, useStore } from '../lib/store'
+import { addFolder, addInside, allFolders, answerSuggestion, insideAll, removeFolder, removeInside, renameFolder, renameInside, toReadAgain, useEverything, useStore } from '../lib/store'
 import { safeName } from '../lib/names'
 import { FILES, SONGS } from '../lib/sources'
 import { FAVOURITES, onThePhone, UNSORTED, type Item } from '../lib/types'
@@ -56,6 +56,7 @@ export function Home() {
     return () => { live = false; clearTimeout(timer) }
   }, [query, items])
   const waiting = items.filter((i) => i.status === 'unsorted' && !i.private).length
+  const again = toReadAgain(items)
   const active = items.filter((i) => ['waiting', 'downloading', 'choose', 'failed'].includes(i.status))
   const places = allFolders({ items, folders }).map((name) => ({ name, items: branches.find((b) => b.folder === name)?.items ?? [], href: folderHash(name) }))
   const files = places.reduce((n, p) => n + p.items.length, 0)
@@ -65,6 +66,7 @@ export function Home() {
       <PasteBar />
       {!keySaved && items.some((i) => i.status === 'unsorted' && !i.private) && <div className="notice"><p>Files are waiting in Unsorted. Add your Google AI Studio key and Ryuu will sort and summarise them.</p><a className="pill solid" href="#/settings">Add key</a></div>}
       {keySaved && refresh && waiting > 0 && <div className="notice" role="status"><p>{count(waiting, 'file')} {waiting === 1 ? 'is' : 'are'} in line. Your Gemini limit is used up, so Ryuu carries on by itself after {clock(refresh)}.</p></div>}
+      {keySaved && again > 0 && <div className="notice" role="status"><p>{count(again, 'saved file')} still to be read again for better sorting and notes. {refresh ? <>Your Gemini limit is used up, so Ryuu carries on by itself after {clock(refresh)}.</> : 'Ryuu does this by itself, one after the other.'}</p></div>}
       <Moves />
       <Suggestions />
       {active.length > 0 && <section><h2>In progress</h2><Grid items={active} /></section>}

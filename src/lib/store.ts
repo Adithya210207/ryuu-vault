@@ -10,7 +10,7 @@ import { addMissed, asSkill, CODING, leftOut, looksMissed, maybeSkills, missing,
 import { allInside, atOf, below, childrenOf, DEEPEST, isIn, sameAt, type At } from './inside'
 import { inBackground, native, onPhone, type Ask, type Loose, type Shared } from './native'
 import { FILES, findLinks, isSound, MAIN_FOLDERS, OLD_FOLDERS, SONGS, readLink, type Link } from './sources'
-import { FAVOURITES, FIRST_SONG_THEMES, FIRST_THEMES, isLinked, UNSORTED, type AiNote, type Check, type Item, type Kind, type Moved, type SavedFile, type SongChoice, type Texts, type Want } from './types'
+import { FAVOURITES, FIRST_SONG_THEMES, FIRST_THEMES, isLinked, onThePhone, UNSORTED, type AiNote, type Check, type Item, type Kind, type Moved, type SavedFile, type SongChoice, type Texts, type Want } from './types'
 
 type State = {
   ready: boolean; items: Item[]; themes: string[]
@@ -558,6 +558,9 @@ let pausedUntil = 0
 let badKey = false
 const inLine = (now = false) => state.items.filter((i) => i.status === 'unsorted' && !i.private && (now || i.problem !== UNREADABLE))
 
+/** How many files of this device are still to be read once more. */
+export const toReadAgain = (items: Item[]) => items.filter((i) => i.again !== undefined && i.status === 'ready' && !i.private && !onThePhone(i)).length
+
 /** Gemini cannot be used: everything stays in line until `until`, also when Ryuu is closed meanwhile. */
 function pause(e: GeminiProblem, tries = e.tries ?? 1) {
   const limit = e.reason === 'limit'
@@ -599,7 +602,7 @@ export async function sortAll(now = false, forget = now) {
       }
     }
   } finally { sorting = false }
-  if (!inLine().length && state.refresh) set({ refresh: undefined })
+  if (!inLine().length && !toReadAgain(state.items) && state.refresh) set({ refresh: undefined })
   await runChecks()
   await linkSkills()
   await plan(Math.max(pausedUntil, Date.now() + 15 * 60_000))
@@ -744,7 +747,7 @@ async function readOld() {
     await lookForNew()
     const item = all.reduce((a, b) => ((b.tries ?? 0) < (a.tries ?? 0) ? b : a))
     await native.busy({ text: 'Sorting your files' }).catch(() => undefined)
-    try { await sortItem(item, true) } catch (e) {
+    try { await sortItem(item, true); if (state.refresh) set({ refresh: undefined }) } catch (e) {
       const tries = (item.tries ?? 0) + 1
       if (e instanceof GeminiProblem && e.reason !== 'refused' && !(e.reason === 'busy' && tries > TRIES)) {
         if (e.reason === 'busy') { e.tries = tries; await change(item.id, { tries }) }
@@ -1160,7 +1163,7 @@ async function receive({ text, files, ask }: Shared) {
 export async function setModel(id: string) {
   await chooseModel(id)
   pausedUntil = await limitedUntil()
-  set({ model: id, refresh: pausedUntil && inLine().length ? pausedUntil : undefined })
+  set({ model: id, refresh: pausedUntil && (inLine().length || toReadAgain(state.items)) ? pausedUntil : undefined })
   void sortAll()
 }
 
@@ -1201,7 +1204,7 @@ export async function start() {
   native.addListener('shared', () => void takeShared().then(rest))
   native.addListener('wake', () => void sortAll().then(rest))
   pausedUntil = await limitedUntil()
-  if (pausedUntil && inLine().length) set({ refresh: pausedUntil })
+  if (pausedUntil && (inLine().length || toReadAgain(state.items))) set({ refresh: pausedUntil })
   lists = (await db.get<typeof lists>('misc', 'lists')) ?? []
   await takeShared()
   // Waited for, and sorting first: with nothing under way, saving would report that all work is done, and the hidden page would close.

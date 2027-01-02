@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 const m = vi.hoisted(() => ({ s: new Map<string, Map<string, any>>(), sent: [] as string[], answer: (_: string) => ({} as any), gone: '' }))
 vi.mock('../src/lib/db', () => { const s = (n: string) => { if (!m.s.has(n)) m.s.set(n, new Map()); return m.s.get(n)! }; return { db: { get: async (n: string, k: string) => structuredClone(s(n).get(k)), put: async (n: string, k: string, v: any) => s(n).set(k, structuredClone(v)), all: async (n: string) => [...s(n).values()], remove: async (n: string, k: string) => s(n).delete(k) } } })
 vi.mock('../src/lib/native', () => ({ onPhone: false, inBackground: false, native: new Proxy({}, { get: (_, k) => async (a: any) => {
-  if (k === 'gemini') { m.sent.push(a.body); const r = m.answer(a.body); return r.status ? r : { status: 200, text: JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(r) }] }] }) } }
+  if (k === 'gemini') { m.sent.push(a.body); const r = m.answer(a.body); return 'status' in r ? r : { status: 200, text: JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(r) }] }] }) } }
   if (k === 'move' && m.gone && a.from.includes(m.gone)) throw new Error('ENOENT')
   return { saved: true, paths: [], shared: [], files: [], seconds: 30, data: 'x', frames: [{ at: 1, data: 'x' }] } } }) }))
 vi.stubGlobal('addEventListener', () => {}); vi.stubGlobal('setInterval', () => 0); vi.stubGlobal('fetch', async () => new Response('{}', { status: 404 }))
@@ -71,4 +71,27 @@ it('the copy brings everything back', async () => {
 it('leaves a theme the owner made alone', async () => {
   const store = await begin([item('a', { theme: 'Wishes' })], { themes: ['Travel', 'Wishes', 'AI & Tech', 'Other'] })
   expect(store.itemOf('a')!.theme).toBe('Wishes')
+})
+for (const [kind, more] of [['an old', {}], ['a new', { status: 'unsorted', read: undefined }]] as const) it(`${kind} file for which the line always breaks does not hold up the others, and is given up`, async () => {
+  // Google answers the empty question, so the internet is there.
+  m.answer = (b) => (b === '{}' ? { status: 400, text: '' } : b.includes('Reel bad') ? { status: 0, text: '' } : answer)
+  let t = Date.now(); const c = vi.spyOn(Date, 'now').mockImplementation(() => t)
+  const store = await begin([item('bad', { added: 9, ...more }), item('ok1'), item('ok2')])
+  for (let i = 0; i < 14; i++) { t += 40 * 60_000; await store.sortAll(); await new Promise((r) => real(r, 30)) }
+  const n = m.sent.filter((b) => b.includes('Reel bad')).length
+  for (let i = 0; i < 3; i++) { t += 40 * 60_000; await store.sortAll(); await new Promise((r) => real(r, 30)) }
+  c.mockRestore()
+  expect(['ok1', 'ok2'].map((i) => store.itemOf(i)!.summary)).toEqual(['New.', 'New.'])
+  expect(m.sent.filter((b) => b.includes('Reel bad')).length).toBe(n)
+  expect(store.toReadAgain(['bad', 'ok1', 'ok2'].map((i) => store.itemOf(i)!))).toBe(0)
+})
+it('without internet nothing is given up, and all is read once it is back', async () => {
+  m.answer = () => ({ status: 0, text: '' })
+  let t = Date.now(); const c = vi.spyOn(Date, 'now').mockImplementation(() => t)
+  const store = await begin([item('a'), item('b')])
+  for (let i = 0; i < 14; i++) { t += 40 * 60_000; await store.sortAll(); await new Promise((r) => real(r, 30)) }
+  expect(store.toReadAgain(['a', 'b'].map((i) => store.itemOf(i)!))).toBe(2)
+  m.answer = () => answer; t += 40 * 60_000; await store.sortAll(); await new Promise((r) => real(r, 100))
+  c.mockRestore()
+  expect(['a', 'b'].map((i) => store.itemOf(i)!.summary)).toEqual(['New.', 'New.'])
 })
