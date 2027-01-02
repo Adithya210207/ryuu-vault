@@ -27,8 +27,8 @@ export function App() {
   if (!ready || !door.ready) return null
   if (door.shut) return <LockScreen />
   const parts = rest.map((p) => { try { return decodeURIComponent(p) } catch { return p } })
-  const screen = page === 'f' ? <Folder folder={parts[0]} theme={parts[1]} />
-    : page === 'i' ? <ItemView key={parts.join('/')} id={parts[0]} at={Number(parts[1]) || undefined} />
+  const screen = page === 'f' ? <Folder key={parts.join('/')} folder={parts[0]} theme={parts[1]} sub={parts.slice(2, 4)} />
+    : page === 'i' ? <ItemView id={parts[0]} at={Number(parts[1]) || undefined} />
     : page === 'add' ? <Add key={parts[0]} url={parts[0]} />
     : page === 'album' ? <AlbumPage key={parts[0]} id={parts[0]} />
     : page === 'playing' ? <Playing />

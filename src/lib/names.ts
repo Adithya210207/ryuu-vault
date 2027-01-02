@@ -60,9 +60,16 @@ export function usefulName(...texts: (string | undefined)[]): string | undefined
 /** True for a title that is the start of a caption line too long for a name, so it breaks off halfway. */
 export const brokenOff = (title: string, caption: string) => !!title && caption.split(/\r?\n/).some((line) => { const whole = tidy(line); return whole.length > title.length && whole.length > LONGEST && whole.startsWith(title) })
 
-/** Library path for a file: source folder, theme, name. Never one that is already taken. */
-export function placeFor(folder: string, theme: string, name: string, ext: string, taken: (path: string) => boolean, part?: number): string {
-  const base = `${safeName(folder)}/${safeName(theme)}/${name}`
+/** "Comment WORD and I'll send you the link": what people should do, not what is in the file. */
+export const callsOut = (title: string) => {
+  const plain = title.replace(/[\u2018\u2019]/g, "'")
+  return /^(comment|type|dm|drop|write|say|send|follow|save|share|tag|like)\b.{0,60}\b(i'?ll|we'?ll|i will|we will) (send|show|dm|give|share|drop)\b/i.test(plain)
+    || /^(comment|type|dm|drop|write) .{1,40}\b(to get|get the|for (the|a|my|our) (\w+ )?(link|files?|prompts?|guide|setup|list|code|template|pdf))\b/i.test(plain)
+}
+
+/** Library path for a file: source folder, theme, the folders inside that, name. Never one that is already taken. */
+export function placeFor(folder: string, theme: string, name: string, ext: string, taken: (path: string) => boolean, part?: number, sub: string[] = []): string {
+  const base = [folder, theme, ...sub].map((n) => safeName(n)).concat(name).join('/')
   const end = ext ? `.${ext.toLowerCase()}` : ''
   let path = part ? `${base} (${part})${end}` : `${base}${end}`
   for (let n = 2; taken(path); n++) path = part ? `${base} [${n}] (${part})${end}` : `${base} [${n}]${end}`

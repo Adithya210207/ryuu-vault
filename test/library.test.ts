@@ -32,6 +32,7 @@ vi.mock('../src/lib/native', () => ({
   },
 }))
 
+const { native } = await import('../src/lib/native')
 const store = await import('../src/lib/store')
 const chat = await import('../src/lib/chat')
 const { db } = await import('../src/lib/db')
@@ -154,6 +155,15 @@ describe('reading a reel', () => {
     await store.sortAll()
     expect(phone.sent).toHaveLength(3)
   })
+  it('adds only the missing skill when it asks once more, and nothing a second time in other words', async () => {
+    phone.info.description = 'A new skill for your AI assistant'
+    const tools = [{ text: 'Cutter', does: 'trims the video', unsure: false }]
+    phone.answers.push(heard, { ...read, onScreen: 'Plan my day', making: true, prompts: [{ text: 'Plan my whole day around the garden', unsure: false }], tools, skills: [] },
+      { files: [{ file: 1, prompts: [{ text: 'Around the garden, plan the whole of my day', unsure: false }], tools: [{ text: 'Photo Album', unsure: false }], skills: [{ text: 'Word Garden', use: 'Turns lists into plants', unsure: false }] }] })
+    await store.save('https://www.instagram.com/reel/KKK/')
+    await until(() => !!store.getState().items[0]?.noted)
+    expect(store.getState().items[0].notes.map((n) => n.text)).toEqual(['Plan my whole day around the garden', 'Cutter', 'Cutter: trims the video', 'Word Garden'])
+  })
   it('does not listen twice when the limit comes in between', async () => {
     phone.info.description = caption
     Object.assign(phone, { left: 1, said: 'GenerateRequestsPerDay' })
@@ -202,6 +212,11 @@ describe('reading a reel', () => {
     expect(phone.sent).toHaveLength(3)
     expect(store.getState().items[0].notes).toMatchObject([{ text: 'Cut the pauses. Add captions and music.', unsure: false }])
     await until(() => !!store.getState().items[0].noted)
+    // The same text, but its end is there after all.
+    phone.answers.push(heard, begun, { text: 'Cut the pauses. Add captions and', whole: true })
+    await store.readAgain(store.getState().items[0].id)
+    await until(() => store.getState().items[0].again === undefined)
+    expect(store.getState().items[0].notes[0].unsure).toBe(false)
     phone.answers.push(heard, begun, { text: 'Cut', whole: false })
     await store.readAgain(store.getState().items[0].id)
     await until(() => store.getState().items[0].again === undefined)
@@ -212,7 +227,7 @@ describe('reading a reel', () => {
     await store.addTheme('Video editing')
     for (const [n, making, theme, wanted] of [['1', true, 'Anime', 'AI & Tech'], ['2', false, 'Anime', 'Anime'], ['3', true, 'Video editing', 'Video editing']] as const) {
       phone.bytes = `m${n}`
-      phone.answers.push(heard, { ...read, skills: [], making, theme })
+      phone.answers.push(heard, { ...read, skills: [], prompts: [{ text: 'A forest.' }], keywords: [{ word: 'forest', to: 'grow trees' }], making, theme })
       await store.save(`https://www.instagram.com/reel/OOO${n}/`)
       await until(() => store.getState().items.some((i) => i.url?.includes(`OOO${n}`) && i.status === 'ready'))
       expect(store.getState().items.find((i) => i.url?.includes(`OOO${n}`))?.theme).toBe(wanted)
@@ -220,6 +235,119 @@ describe('reading a reel', () => {
     await store.removeTheme('Anime')
     await store.removeTheme('Video editing')
   }, 15_000)
+  it('keeps the words to use in a prompt, and not the prompt that is made fun of', async () => {
+    phone.info.description = 'Comment LEAVES and I’ll send you all 12 prompts'
+    phone.answers.push(heard, { ...read, title: 'Three words for a better forest', skills: [], onScreen: undefined, shown: [{ seconds: 1, text: 'Make it scary.' }, { seconds: 2, text: 'Make it scary.' }, {}], addresses: ['github.com/a/b', 'scary'], prompts: [{ text: 'Make it scary.', good: false }, { text: 'A forest at dawn.', good: true }], keywords: [{ word: '“Translucency”', to: 'To let sunlight through the leaves.', seconds: 9 }, { word: 'L-systems', to: '' }] })
+    await store.save('https://www.instagram.com/reel/PPP/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    const item = store.getState().items[0]
+    expect(item.title).toBe('Three words for a better forest')
+    expect(item.notes.filter((n) => n.kind === 'prompt').map((n) => n.text)).toEqual(['A forest at dawn.', 'Use the word “Translucency” to let sunlight through the leaves.', 'Use the word “L-systems”.'])
+    expect(item.notes[1].at).toBe(9)
+    expect(await db.get('texts', item.id)).toMatchObject({ onScreen: 'Make it scary.\ngithub.com/a/b' })
+  })
+  it('drops vague prompts next to the right words, and words that are only the name of a tool', async () => {
+    phone.info.description = 'Ten words for a better forest with AI'
+    const keywords = ['Translucency', 'L-systems', 'Fog', 'Decals', 'Bloom', 'Cutter', 'GPT 6.3'].map((word) => ({ word, to: 'make it better' }))
+    phone.answers.push(heard, { ...read, skills: [], onScreen: '', tools: [{ text: 'Cutter' }], keywords, prompts: ['go back', 'PLEASE', 'A forest at dawn with fog between the trees and light from behind.'].map((text) => ({ text, good: true })) })
+    await store.save('https://www.instagram.com/reel/RRR/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    const prompts = store.getState().items[0].notes.filter((n) => n.kind === 'prompt').map((n) => n.text)
+    expect(prompts).toHaveLength(6)
+    expect(prompts[0]).toMatch(/^A forest at dawn/)
+    expect(prompts.join()).not.toMatch(/go back|PLEASE|Cutter|GPT/)
+  })
+  it('asks for the words alone when a list is announced and they came mixed up with the jokes', async () => {
+    phone.info.description = 'Ask for these five things instead'
+    const five = ['Translucency', 'L-systems', 'Fog', 'Decals', 'Bloom']
+    phone.answers.push(heard, { ...read, skills: [], onScreen: '', making: true, keywords: [], prompts: [...five.map((w) => `${w} turns the plain green forest into a better one`), 'go back', 'please'].map((text) => ({ text, good: true })) },
+      { steps: '', keywords: five.map((word) => ({ word, to: 'makes the forest better' })) })
+    await store.save('https://www.instagram.com/reel/SSS/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    expect(phone.sent).toHaveLength(3)
+    expect(store.getState().items[0].notes.map((n) => n.text)).toEqual(five.map((w) => `Use the word “${w}” to make the forest better.`))
+  })
+  it('keeps the answer of Gemini as it came, and says when an announced list is missing', async () => {
+    phone.info.description = 'These 12 magic keywords make a better forest'
+    phone.answers.push(heard, { ...read, making: true, prompts: [{ text: 'A forest at dawn with fog between the trees.', good: true }], keywords: [] }, { keywords: [{ word: 'Fog', to: 'fill the valley' }], steps: '' })
+    await store.save('https://www.instagram.com/reel/TTT/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    const { id, check } = store.getState().items[0]
+    expect(check).toBe('It names 12 keywords to use, but they are not in Prompts yet.')
+    const raw = JSON.parse((await db.get<{ raw: string }>('texts', id))!.raw)
+    expect([raw.prompts[0].text, raw.second.keywords[0].word, raw.summary]).toEqual(['A forest at dawn with fog between the trees.', 'Fog', read.summary])
+    await store.checked(id)
+    expect(store.getState().items[0].check).toBeUndefined()
+  })
+  it('does not save a file half when the second question cannot be asked', async () => {
+    phone.info.description = 'These 12 magic keywords make a better forest'
+    phone.answers.push(heard, { ...read, making: true, keywords: [] })
+    Object.assign(phone, { left: 2, said: '{"error":{"message":"Rate limit exceeded for model x (limit: 500 requests per day on Free Tier). Please retry in 19h36m46s"}}' })
+    await store.save('https://www.instagram.com/reel/UUU/')
+    await until(() => !!store.getState().items[0]?.problem)
+    expect(store.getState().items[0]).toMatchObject({ status: 'unsorted', notes: [] })
+  })
+  it('has a copy of all notes from before its rules changed, and can put them back exactly', async () => {
+    const id = await saved()
+    const before = structuredClone(store.getState().items[0].notes)
+    await db.put('misc', 'notesBefore', { rules: 0, at: 1, notes: {} })
+    await db.put('misc', 'copied', 0)
+    await db.put('texts', id, { id, caption: 'These 12 keywords', transcript: '', onScreen: '' })
+    await store.sortAll(true)
+    await until(() => phone.stores.get('misc')!.get('copied') === 1)
+    expect(await db.get('misc', 'notesBefore')).toMatchObject({ rules: 1, notes: { [id]: before } })
+    await until(() => !!store.getState().items[0].check)
+    const asked = phone.sent.length
+    await store.checked(id)
+    await store.sortAll(true)
+    // Looked at once, without Gemini, and not again after the user has seen it.
+    expect([store.getState().items[0].check, phone.sent.length]).toEqual([undefined, asked])
+    await store.moveNote(id, store.getState().items[0].notes[0])
+    expect(store.getState().items[0].notes).not.toEqual(before)
+    await store.restoreNotes()
+    expect(store.getState().items[0].notes).toEqual(before)
+  })
+  it('reads every picture and every video of a post, and looks for lists in the pictures too', async () => {
+    const file = (n: number, mime: string) => ({ path: `p${n}`, mime, size: 1, hash: `p${n}` })
+    const files = [...Array.from({ length: 12 }, (_, n) => file(n, 'image/jpeg')), file(12, 'video/mp4'), file(13, 'video/mp4')]
+    phone.answers.push({ transcript: 'First video speaks.' }, { transcript: 'Second video speaks.' }, { ...read, making: true, skills: [], onScreen: undefined, shown: [{ text: 'These 12 keywords make a better forest' }], prompts: [{ text: 'A forest at dawn with fog between the trees.', good: true }], keywords: [] }, { keywords: [], steps: '' })
+    await store.takeBack([{ id: 'post', key: 'post', folder: 'Instagram Posts', theme: UNSORTED, kind: 'photo', title: 'A post', summary: '', tags: [], notes: [], files, status: 'unsorted', added: 1 }], [], {})
+    await store.sortAll(true)
+    await until(() => store.getState().items[0]?.status === 'ready')
+    const sent = JSON.parse(phone.sent[2]).input as { type: string; text?: string }[]
+    expect(sent.filter((p) => /^Picture \d+ of 12/.test(p.text ?? ''))).toHaveLength(12)
+    expect(sent.some((p) => p.text?.startsWith('Pictures of video 2'))).toBe(true)
+    expect(sent[0].text).toContain('First video speaks.\nSecond video speaks.')
+    expect((await db.get<{ transcript: string }>('texts', 'post'))!.transcript).toBe('First video speaks.\nSecond video speaks.')
+    // The list stands only in a picture: it is asked for once more, and the line says that it is missing.
+    expect(JSON.parse(phone.sent[3]).input[0].text).toContain('These 12 keywords')
+  })
+  it('sorts a file from a backup that was never sorted, though the phone called it ready, and leaves a sorted one as it was', async () => {
+    const one = (id: string, more: object) => ({ id, key: id, folder: 'Instagram Posts', theme: 'Food', kind: 'photo' as const, title: id, summary: 'Old.', tags: [], notes: [], files: [{ path: id, mime: 'image/jpeg', size: 1, hash: id }], status: 'ready' as const, added: 1, ...more })
+    // Nothing about assistants, which would be looked at a second time.
+    phone.answers.push({ ...read, title: 'Plants', summary: 'How plants grow.', skills: [], onScreen: '' })
+    await store.takeBack([one('open', { theme: UNSORTED, summary: '' }), one('done', {})], [], {})
+    await store.sortAll(true)
+    await until(() => store.itemOf('open')?.theme === 'Education')
+    expect(store.itemOf('done')).toMatchObject({ theme: 'Food', summary: 'Old.' })
+    expect(phone.sent).toHaveLength(1)
+  })
+  it('says so when a list in the pictures of a post is missing', async () => {
+    phone.answers.push({ ...read, making: true, skills: [], onScreen: undefined, shown: [{ text: 'These 12 keywords make a better forest' }], prompts: [], keywords: [], steps: 'Plant trees.' }, { keywords: [], steps: '' })
+    await store.takeBack([{ id: 'post', key: 'post', folder: 'Instagram Posts', theme: UNSORTED, kind: 'photo', title: 'A post', summary: '', tags: [], notes: [], files: [{ path: 'q', mime: 'image/jpeg', size: 1, hash: 'q' }], status: 'unsorted', added: 1 }], [], {})
+    await store.sortAll(true)
+    await until(() => store.getState().items[0]?.status === 'ready')
+    expect(store.getState().items[0].check).toContain('12 keywords')
+  })
+  it('asks for the recipe on its own when a file shows how something is made and none came', async () => {
+    phone.info.description = 'How I made this forest'
+    phone.answers.push(heard, { ...read, skills: [], onScreen: '', making: true }, { keywords: [], steps: '1. Soft light. 2. Shadows.' })
+    await store.save('https://www.instagram.com/reel/QQQ/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    expect(phone.sent).toHaveLength(3)
+    expect(JSON.parse(phone.sent[2]).input.map((i: { type: string }) => i.type)).toEqual(['text'])
+    expect(store.getState().items[0].notes).toMatchObject([{ kind: 'prompt', text: '1. Soft light. 2. Shadows.' }])
+  })
   it('finds the page of a skill that a file only names, and shows nothing when it is not certain', async () => {
     vi.stubGlobal('fetch', async (url: string) => Response.json(url.includes('/contents/') ? [] : { items: url.includes('leaf') ? [{ name: 'leaf-skill', full_name: 'grower/leaf-skill', stargazers_count: 7000, description: 'A Claude skill' }] : [] }))
     try {
@@ -247,6 +375,19 @@ describe('reading a reel', () => {
     await store.readAgain(id)
     await until(() => store.itemOf(id)?.again === undefined)
     expect(now()).toEqual(wanted)
+  })
+  it('keeps what a tool does with it when the user makes it a skill, and when they change their mind', async () => {
+    phone.info.description = 'Made with AI.'
+    phone.answers.push(heard, { ...read, onScreen: '', skills: [], tools: [{ text: 'Cutter', does: 'cuts pauses', unsure: false }] })
+    await store.save('https://www.instagram.com/reel/PPP/')
+    await until(() => store.getState().items[0]?.status === 'ready')
+    const { id } = store.getState().items[0]
+    const cutter = () => store.itemOf(id)!.notes.filter((n) => n.text.startsWith('Cutter'))
+    expect(cutter().map((n) => n.kind)).toEqual(['tool', 'feature'])
+    await store.moveNote(id, cutter()[0], 'skill')
+    expect(cutter()).toMatchObject([{ kind: 'skill', text: 'Cutter', use: 'Cuts pauses' }])
+    await store.moveNote(id, cutter()[0], 'tool')
+    expect(cutter().map((n) => `${n.kind} ${n.text}`)).toEqual(['tool Cutter', 'feature Cutter: Cuts pauses'])
   })
   it('looks closely enough for text that is there for less than a second, and at the very end', () => {
     for (const seconds of [3, 20, 42, 60]) {
@@ -342,7 +483,6 @@ describe('when the Gemini limit is reached', () => {
     await until(() => store.getState().items[0].status === 'ready')
   })
   it('does not wait for tomorrow when one model is out for the day and the other only busy for a moment', async () => {
-    const { native } = await import('../src/lib/native')
     const real = native.gemini
     let light = 0
     vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true, advanceTimeDelta: 400 })
@@ -695,5 +835,140 @@ describe('chat', () => {
     const got = await chat.answer([{ role: 'user', text: 'find dosa' }])
     expect(got.items).toHaveLength(1)
     expect(got.text).toMatch(/limit|so many questions a minute/)
+  })
+})
+
+describe('folders inside a theme', () => {
+  const ANIME = 'Comedy & Entertainment', HERE = ['Files', ANIME]
+  const mine = (i: { title: string }) => store.getState().items.find((n) => n.title === i.title)!
+  const at = (title: string) => mine({ title }).sub
+  beforeEach(async () => {
+    for (const p of [...store.getState().inside]) await store.removeInside(p)
+    phone.reading = { ...phone.reading, theme: ANIME }
+  })
+  const add = async (...titles: string[]) => { for (const t of titles) await store.addOwn([{ ...own(`${t}.mp4`, t)[0] }]); await settled() }
+
+  it('belong to one theme in one folder, two deep at most, and are real folders', async () => {
+    await add('Clip one')
+    expect(await store.addInside(HERE, 'Five Sisters')).toBeUndefined()
+    expect(await store.addInside([...HERE, 'Five Sisters'], 'Mika')).toBeUndefined()
+    expect(await store.addInside([...HERE, 'Five Sisters', 'Mika'], 'Deeper')).toMatch(/No folder/)
+    expect(await store.addInside(HERE, 'five sisters')).toMatch(/already/)
+    expect(await store.addInside(['Files', UNSORTED], 'X')).toMatch(/No folder/)
+    await store.setInside(mine({ title: 'Clip one' }).id, ['Five Sisters', 'Mika'])
+    expect([...phone.disk.keys()]).toEqual([`Files/${ANIME}/Five Sisters/Mika/Clip one.mp4`])
+    expect(store.insideAll()).toEqual([[...HERE, 'Five Sisters'], [...HERE, 'Five Sisters', 'Mika']])
+    await store.setInside(mine({ title: 'Clip one' }).id, [])
+    expect([...phone.disk.keys()]).toEqual([`Files/${ANIME}/Clip one.mp4`])
+  })
+
+  it('get a new file in the same reading, and never ask anything extra', async () => {
+    await store.addInside(HERE, 'Five Sisters')
+    await store.addInside([...HERE, 'Five Sisters'], 'Mika')
+    phone.reading = { ...phone.reading, inside: `${ANIME} / Five Sisters / Mika` }
+    phone.sent.length = 0
+    await add('New clip')
+    await store.runChecks()
+    const withFolders = phone.sent.length
+    expect([...phone.disk.keys()]).toEqual([`Files/${ANIME}/Five Sisters/Mika/New clip.mp4`])
+    for (const p of [...store.getState().inside]) await store.removeInside(p)
+    phone.reading = { ...phone.reading, inside: undefined }
+    phone.sent.length = 0
+    await add('Same without folders')
+    await store.runChecks()
+    expect(phone.sent.length).toBe(withFolders)
+    // Without such folders they are not even mentioned.
+    expect(phone.sent.join('')).not.toContain('folders inside themes')
+  })
+
+  it('do not send or move what was saved before', async () => {
+    await add('Old clip')
+    phone.sent.length = 0
+    await store.addInside(HERE, 'Five Sisters')
+    await store.runChecks()
+    await store.sortAll(true)
+    expect(phone.sent).toHaveLength(0)
+    expect(at('Old clip')).toBeUndefined()
+    expect(store.getState().message?.text).toMatch(/Older ones you can move there/)
+  })
+
+  it('are only used with the theme and the folder the file really goes to', async () => {
+    await store.addInside(HERE, 'Five Sisters')
+    await store.addInside(['YouTube', ANIME], 'Elsewhere')
+    phone.reading = { ...phone.reading, theme: 'Food', inside: `${ANIME} / Five Sisters` }
+    await add('Dinner scene')
+    expect([...phone.disk.keys()]).toEqual(['Files/Food/Dinner scene.mp4'])
+    expect(phone.sent.join('')).not.toContain('Elsewhere')
+  })
+
+  it('work in a level-one folder of the user as well', async () => {
+    await store.addFolder('Collection')
+    await store.addInside(['Collection', ANIME], 'Five Sisters')
+    phone.reading = { ...phone.reading, folder: 'Collection', inside: `Collection / ${ANIME} / Five Sisters` }
+    await add('Far clip')
+    expect([...phone.disk.keys()]).toEqual([`Collection/${ANIME}/Five Sisters/Far clip.mp4`])
+    await store.remove(mine({ title: 'Far clip' }).id)
+    await store.removeFolder('Collection')
+    expect(store.insideAll()).toEqual([])
+  })
+
+  it('leave a file alone that the user put in its place, also when it is read again', async () => {
+    await add('By hand')
+    await store.addInside(HERE, 'Five Sisters')
+    const { id } = mine({ title: 'By hand' })
+    await store.setInside(id, ['Five Sisters'])
+    await store.setInside(id, [])
+    phone.reading = { ...phone.reading, inside: `${ANIME} / Five Sisters` }
+    await store.readAgain(id)
+    await until(() => store.itemOf(id)?.again === undefined)
+    expect(at('By hand')).toBeUndefined()
+  })
+
+  it('take a new song in the question that picks its theme', async () => {
+    await store.addInside(['Spotify', 'Love Songs'], 'Slow ones')
+    phone.reading = { places: [{ file: 1, theme: 'Love Songs / Slow ones' }] }
+    phone.sent.length = 0
+    await store.takeBack([{ id: 'song1', key: 'spotify:abc', folder: 'Spotify', theme: UNSORTED, kind: 'audio', title: 'Band - Window', summary: 'Song by Band.', tags: [], notes: [], status: 'ready', added: 1, files: [{ path: `Spotify/${UNSORTED}/Band - Window.m4a`, mime: 'audio/mp4', size: 1, hash: 'sng' }] }], [], {})
+    phone.disk.set(`Spotify/${UNSORTED}/Band - Window.m4a`, 't')
+    await store.runChecks()
+    expect(phone.sent).toHaveLength(1)
+    expect([...phone.disk.keys()]).toEqual(['Spotify/Love Songs/Slow ones/Band - Window.m4a'])
+  })
+
+  it('keep their files when renamed, and give them back when removed', async () => {
+    await add('Clip c', 'Clip d')
+    await store.addInside(HERE, 'Five Sisters')
+    await store.addInside([...HERE, 'Five Sisters'], 'Mika')
+    await store.setInside(mine({ title: 'Clip c' }).id, ['Five Sisters', 'Mika'])
+    await store.setInside(mine({ title: 'Clip d' }).id, ['Five Sisters'])
+    await store.renameInside([...HERE, 'Five Sisters'], 'Quints')
+    expect([...phone.disk.keys()].sort()).toEqual([`Files/${ANIME}/Quints/Clip d.mp4`, `Files/${ANIME}/Quints/Mika/Clip c.mp4`])
+    // Only other capitals: the same folder for the device, and no second copy of a name.
+    await store.renameInside([...HERE, 'Quints', 'Mika'], 'MIKA')
+    expect(at('Clip c')).toEqual(['Quints', 'MIKA'])
+    expect([...phone.disk.keys()].some((p) => p.includes('[2]'))).toBe(false)
+    await store.renameTheme(ANIME, 'Shows')
+    expect(at('Clip c')).toEqual(['Quints', 'MIKA'])
+    expect(store.insideAll()).toEqual([['Files', 'Shows', 'Quints'], ['Files', 'Shows', 'Quints', 'MIKA']])
+    await store.removeInside(['Files', 'Shows', 'Quints'])
+    expect([...phone.disk.keys()].sort()).toEqual(['Files/Shows/Clip c.mp4', 'Files/Shows/Clip d.mp4'])
+    expect(store.insideAll()).toEqual([])
+    await store.renameTheme('Shows', ANIME)
+  })
+
+  it('are left behind when a file goes to another theme or folder', async () => {
+    await add('Clip e')
+    await store.addInside(HERE, 'Five Sisters')
+    const { id } = mine({ title: 'Clip e' })
+    await store.setInside(id, ['Five Sisters'])
+    await store.setTheme(id, 'Music')
+    expect([...phone.disk.keys()]).toEqual(['Files/Music/Clip e.mp4'])
+    expect(store.itemOf(id)).toMatchObject({ sub: undefined, kept: undefined })
+    expect(store.insideAll()).toEqual([[...HERE, 'Five Sisters']])
+  })
+
+  it('come back with a backup', async () => {
+    await store.takeBack([], [], { inside: [[...HERE, 'Five Sisters', 'Mika']] })
+    expect(store.insideAll()).toHaveLength(2)
   })
 })

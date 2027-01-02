@@ -1,5 +1,5 @@
 // Windows' answers to the calls listed in src/lib/native.ts.
-const { app, dialog, net, safeStorage, shell } = require('electron')
+const { app, BrowserWindow, dialog, net, safeStorage, session, shell } = require('electron')
 const { spawn, execFile } = require('node:child_process')
 const { createHash, randomUUID } = require('node:crypto')
 const { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, rmSync, statSync } = require('node:fs')
@@ -12,6 +12,7 @@ const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/interactions'
 // The same browser name as on Android: some sites leave the details out of their desktop pages.
 const AGENT = 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36'
 const GB = 1024 ** 3
+const LONGEST_LIST = 10 * 60 * 1000
 const TYPES = {
   mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', mov: 'video/quicktime', avi: 'video/x-msvideo', '3gp': 'video/3gpp',
   m4a: 'audio/mp4', mp3: 'audio/mpeg', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
@@ -168,6 +169,38 @@ async function withWork(ending, make) {
 const about = async (file) => { try { await run(ffmpegFile, ['-hide_banner', '-i', file]); return '' } catch (e) { return e.err ?? '' } }
 const scale = (width) => `scale='min(${Number(width)},iw)':-2`
 
+const LIST = /^https:\/\/open\.spotify\.com\/(playlist|album)\/[A-Za-z\d]{10,40}$/
+/** A public Spotify list in a window nobody sees, with nothing of Ryuu's in it. It is gone again once it was read. */
+async function readPage({ url, script }) {
+  if (!LIST.test(url)) throw new Error('Not allowed')
+  const apart = session.fromPartition('list')
+  apart.setPermissionRequestHandler((_wc, _permission, done) => done(false))
+  apart.webRequest.onBeforeRequest((about, done) => done({ cancel: ['image', 'media', 'font'].includes(about.resourceType) }))
+  const page = new BrowserWindow({ width: 1280, height: 2400, show: false, webPreferences: { session: apart, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  const { webContents: web } = page
+  web.setAudioMuted(true)
+  web.setUserAgent(`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`)
+  web.setWindowOpenHandler(() => ({ action: 'deny' }))
+  web.on('will-navigate', (e) => e.preventDefault())
+  let late
+  const limit = new Promise((_, no) => {
+    late = setTimeout(() => no(new Error('This list took too long.')), LONGEST_LIST)
+    web.once('render-process-gone', () => no(new Error('The page stopped.')))
+  })
+  const look = async () => {
+    await page.loadURL(url)
+    while (!page.isDestroyed()) {
+      const text = await web.executeJavaScript(script)
+      if (typeof text === 'string') return { text }
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    throw new Error('This list was closed.')
+  }
+  const reading = look()
+  reading.catch(() => undefined)
+  try { return await Promise.race([reading, limit]) } finally { clearTimeout(late); if (!page.isDestroyed()) page.destroy() }
+}
+
 const calls = {
   ask: async ({ args }) => ({ out: (await ytdlp(args.map(String))).out }),
   async download({ job, args }) {
@@ -182,6 +215,7 @@ const calls = {
     try { await fetchTo(url, inside(folder, name), job); return { files: await describe(folder) } } catch (e) { await fs.rm(folder, { recursive: true, force: true }); throw e }
   },
   fetchText: async ({ url }) => ({ text: await (await web(url)).text() }),
+  readPage,
   async cancel({ job }) {
     const one = running.get(job)
     if (!one) return

@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
 import { isSong } from '../lib/albums'
 import { quickSearch } from '../lib/chat'
-import { addFolder, allFolders, answerSuggestion, removeFolder, renameFolder, useEverything, useStore } from '../lib/store'
+import { childrenOf, isIn, atOf, sameAt } from '../lib/inside'
+import { addFolder, addInside, allFolders, answerSuggestion, insideAll, removeFolder, removeInside, renameFolder, renameInside, useEverything, useStore } from '../lib/store'
+import { safeName } from '../lib/names'
 import { FILES, SONGS } from '../lib/sources'
-import { FAVOURITES, UNSORTED, type Item } from '../lib/types'
+import { FAVOURITES, onThePhone, UNSORTED, type Item } from '../lib/types'
 import { Albums } from './Albums'
-import { clock, Confirm, count, Empty, folderHash, go, Grid, Moves, NameForm, PasteBar, Places, Top } from './bits'
+import { clock, Confirm, count, Crumbs, Empty, folderHash, go, Grid, Moves, NameForm, PasteBar, Places, Top } from './bits'
 import { Files } from './Files'
 import { Icon } from './Icon'
 import { PlayAll } from './Player'
 
 type Branch = { folder: string; items: Item[]; themes: { theme: string; items: Item[] }[] }
 
-/** Source, then theme: the same two levels as the folders on disk. */
+/** Source, then theme. What lies deeper counts for its theme. */
 function grow(items: Item[], order: string[]): Branch[] {
   const folders = new Map<string, Map<string, Item[]>>()
   for (const item of items) {
@@ -76,29 +78,52 @@ export function Home() {
   )
 }
 
-export function Folder({ folder, theme }: { folder: string; theme?: string }) {
-  const { items, themes, songThemes, folders } = useEverything()
+export function Folder({ folder, theme, sub }: { folder: string; theme?: string; sub: string[] }) {
+  const { items, themes, songThemes, folders, keySaved } = useEverything()
   const [naming, setNaming] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [asking, setAsking] = useState(false)
-  const own = !theme && folders.includes(folder)
+  const at = theme ? [folder, theme, ...sub] : [folder]
+  const deep = sub.length > 0
   const music = folder === SONGS || folder === 'Audio'
-  const inside = items.filter((i) => i.folder === folder && i.files.length && (!theme || (theme === FAVOURITES ? i.starred : i.theme === theme)))
+  const held = items.filter((i) => i.files.length && (theme === FAVOURITES ? i.folder === folder && i.starred : isIn(at, atOf(i))))
+  const all = insideAll()
+  // Folders can be made in a theme and in a folder of a theme, but Favourites and Unsorted are not themes.
+  const holds = !!theme && theme !== FAVOURITES && theme !== UNSORTED && sub.length < 2
+  const inner = holds ? childrenOf(all, at).map((p) => ({ name: p.at(-1)!, items: items.filter((i) => i.files.length && isIn(p, atOf(i))), href: folderHash(...p) })) : []
+  // What lies in a folder in here is shown in that folder only.
+  const direct = theme && theme !== FAVOURITES ? held.filter((i) => atOf(i).length === at.length) : held
   const branch = grow(items, folder === SONGS ? songThemes : themes).find((b) => b.folder === folder)
+  const shown = branch?.themes ?? []
+  // A theme that holds only empty folders is there as well.
+  const themed = [...shown, ...[...new Set(all.filter((p) => p[0] === folder).map((p) => p[1]))].filter((t) => !shown.some((s) => s.theme === t)).map((t) => ({ theme: t, items: [] as Item[] }))]
+  const mine = held.filter((i) => !onThePhone(i))
+  // A folder that is only there because of files on the phone is changed on the phone.
+  const own = deep ? mine.length > 0 || !held.length : !theme && folders.includes(folder)
+  const newFolder = adding && <NameForm label="Folder name" action="Create" onSave={(name) => addInside(at, name)} onClose={() => setAdding(false)} />
   return (
     <>
-      <Top title={theme ?? folder} back>
+      <Top title={at.at(-1)!} back>
         {own && <><button className="icon-btn" aria-label="Rename folder" onClick={() => setNaming(true)}><Icon name="edit" /></button>
-          {!inside.length && <button className="icon-btn" aria-label="Remove folder" onClick={() => setAsking(true)}><Icon name="trash" /></button>}</>}
+          {(deep || !held.length) && <button className="icon-btn" aria-label="Remove folder" onClick={() => setAsking(true)}><Icon name="trash" /></button>}</>}
       </Top>
-      {naming && <NameForm first={folder} label="Folder name" action="Rename" onSave={(name) => renameFolder(folder, name)} onClose={(name) => { setNaming(false); if (name) go('#/') }} />}
-      {asking && <Confirm title={`Remove ${folder}?`} text="The folder is empty, so no file is affected." yes="Remove folder" onYes={() => { void removeFolder(folder); go('#/') }} onClose={() => setAsking(false)} />}
-      {theme && <p className="crumbs"><a href="#/">Library</a> › <a href={folderHash(folder)}>{folder}</a> › {theme}</p>}
-      {music && inside.some(isSong) && <PlayAll items={inside.filter(isSong)} />}
+      {naming && <NameForm first={at.at(-1)} label="Folder name" action="Rename" onSave={(name) => (deep ? renameInside(at, name) : renameFolder(folder, name))}
+        onClose={(name) => { setNaming(false); if (!name) return; if (!deep) go('#/'); else { const now = insideAll().find((p) => sameAt(p, [...at.slice(0, -1), safeName(name, 40)])); location.replace(folderHash(...(now ?? at.slice(0, -1)))) } }} />}
+      {asking && (deep
+        ? <Confirm title={`Remove ${at.at(-1)}?`} text={held.length ? `${count(held.length, 'file')} will move to ${at.at(-2)}${inner.length ? `, and the ${inner.length === 1 ? 'folder' : 'folders'} in it will go too` : ''}. No file is deleted.` : 'No files are in this folder.'} yes="Remove folder" onYes={() => { void removeInside(at); location.replace(folderHash(...at.slice(0, -1))) }} onClose={() => setAsking(false)} />
+        : <Confirm title={`Remove ${folder}?`} text="The folder is empty, so no file is affected." yes="Remove folder" onYes={() => { void removeFolder(folder); go('#/') }} onClose={() => setAsking(false)} />)}
+      {theme && <Crumbs at={at} />}
+      {theme && <Moves />}
+      {music && held.some(isSong) && <PlayAll items={held.filter(isSong)} />}
       {music && !theme && <Albums folder={folder} />}
-      {music && !theme && inside.length > 0 && <h2>Themes</h2>}
-      {!inside.length ? <Empty icon={theme === FAVOURITES ? 'star' : 'folder'} title="Nothing here yet"><p>{theme === FAVOURITES ? `Open any file in ${folder} and tap the star. It shows here too, and stays where it is.` : own ? `Open any file and choose “${folder}” under Folder to move it here.` : folder === FILES ? 'Files you add from this device go here by themselves.' : 'Links you save from here go in by themselves.'}</p></Empty>
-        : theme ? <Files key={`${folder}/${theme}`} items={inside} />
-        : <Places places={[{ name: FAVOURITES, items: inside.filter((i) => i.starred), href: folderHash(folder, FAVOURITES), star: true }, ...branch!.themes.map((t) => ({ name: t.theme, items: t.items, href: folderHash(folder, t.theme) }))]} />}
+      {music && !theme && held.length > 0 && <h2>Themes</h2>}
+      {holds && (inner.length > 0
+        ? <>{newFolder}<Places places={inner}><li><button onClick={() => setAdding(true)}><span className="fold new"><Icon name="plus" size={28} /></span><b>New folder</b></button></li></Places>{direct.length > 0 && <h2>Not in a folder</h2>}</>
+        : newFolder || <div className="row"><button className="pill" onClick={() => setAdding(true)}><Icon name="plus" />New folder</button></div>)}
+      {theme ? direct.length > 0 ? <Files key={at.join('/')} items={direct} /> : !inner.length && <Empty icon={theme === FAVOURITES ? 'star' : 'folder'} title="Nothing here yet">
+        <p>{theme === FAVOURITES ? `Open any file in ${folder} and tap the star. It shows here too, and stays where it is.` : deep ? `${keySaved ? `New files in ${theme} that fit come in here by themselves. ` : ''}To put one here yourself, open it and choose “${sub.join(' › ')}” under “Folder in ${theme}”.` : 'Links you save from here go in by themselves.'}</p></Empty>
+        : held.length || themed.length ? <Places places={[{ name: FAVOURITES, items: held.filter((i) => i.starred), href: folderHash(folder, FAVOURITES), star: true }, ...themed.map((t) => ({ name: t.theme, items: t.items, href: folderHash(folder, t.theme) }))]} />
+        : <Empty icon="folder" title="Nothing here yet"><p>{own ? `Open any file and choose “${folder}” under Folder to move it here.` : folder === FILES ? 'Files you add from this device go here by themselves.' : 'Links you save from here go in by themselves.'}</p></Empty>}
     </>
   )
 }

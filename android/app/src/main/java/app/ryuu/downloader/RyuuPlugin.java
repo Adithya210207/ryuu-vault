@@ -486,6 +486,11 @@ public class RyuuPlugin extends Plugin {
         });
     }
 
+    @PluginMethod
+    public void readPage(PluginCall call) {
+        work(call, () -> call.resolve(new JSObject().put("text", HiddenPage.read(getContext(), call.getString("url", ""), call.getString("script", "")))));
+    }
+
     private static String text(InputStream in) throws IOException {
         if (in == null) return "";
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -928,6 +933,14 @@ public class RyuuPlugin extends Plugin {
             getContext().stopService(new Intent(getContext(), WorkService.class));
             WakeJob.done();
         }
+        call.resolve();
+    }
+
+    /** What fills the screen now has another shape. */
+    @PluginMethod
+    public void turn(PluginCall call) {
+        boolean wide = Boolean.TRUE.equals(call.getBoolean("wide"));
+        getActivity().runOnUiThread(() -> FullScreen.turn(wide));
         call.resolve();
     }
 }

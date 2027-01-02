@@ -29,13 +29,15 @@ One app for Android and Windows. No account needed.
 - **Your own files stay put.** Photos, videos, songs, PDFs and any other files you add are not copied or moved. Ryuu organises them where they are, and moves one into its folder only when you ask.
 - **Music player.** Make albums from your songs, shuffle them, loop an album or one song. On Android the music goes on with the screen off and while you use other apps.
 - **Many at once.** Select several files to move, mark or delete them together, and sort or filter any folder.
+- **Swipe from file to file.** With a file open, swipe to see the next or the previous one in that folder: videos, photos and sound, in full screen too. On a laptop use the touchpad, the mouse or the arrow keys.
 - **Favourites and lock.** Star a file to find it in its Favourites folder. Lock the app with your fingerprint or a password if you want.
 - **Backup.** Your PC can keep a copy of everything on your phone, updated whenever both are connected.
 - **Short summaries.** Each file gets a clear name, a two-line summary and tags, in English, whatever language it is in.
 - **Find by describing.** Ask in the chat the way you remember a file. Threads are kept.
 - **Your phone on your laptop.** Scan a QR code once, and over your own Wi-Fi the laptop shows the titles and pictures of what is on your phone. A file comes over only while you open it. Nothing goes from the laptop to the phone.
-- **AI Notes.** Prompts, tools, features and skills mentioned in your files are collected in one place, each with a way back to the file.
+- **AI Notes.** Prompts, tools with what they do, and skills from your files are collected in one place. Each is listed once, with a way back to every file that mentions it.
 - **Your themes.** Create, rename and remove them in Settings.
+- **Folders inside a theme.** Make folders in a theme, and folders in those, for that one place only. New files that fit go in by themselves, chosen while Gemini reads them anyway. What you move yourself stays where you put it.
 
 ## Install
 

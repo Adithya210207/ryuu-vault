@@ -60,4 +60,9 @@ describe('a Spotify playlist', () => {
     expect(readList('<html></html>')).toBeUndefined()
     expect(readList(page({ name: 'Empty', trackList: [] }))).toBeUndefined()
   })
+  it('says when the list goes on after what the small player shows', () => {
+    const songs = (n: number) => Array.from({ length: n }, (_, i) => ({ uri: `spotify:track:s${i}`, title: `Song ${i}`, subtitle: 'A', duration: 1000 }))
+    expect(readList(page({ name: 'Long', trackList: songs(100) }))?.more).toBe(true)
+    expect(readList(page({ name: 'Short', trackList: songs(99) }))?.more).toBeUndefined()
+  })
 })

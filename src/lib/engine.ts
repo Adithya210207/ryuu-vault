@@ -1,5 +1,6 @@
 /** Everything asked of yt-dlp: what a link holds, how to fetch it, and which video is really the song. */
 import { db } from './db'
+import { readLongList } from './longlist'
 import { native, type Loose } from './native'
 import type { Link } from './sources'
 import type { SongChoice, Want } from './types'
@@ -181,8 +182,9 @@ export async function fetchSong(job: string, song: Song, url: string): Promise<L
 }
 
 export type Track = { id: string; title: string; artist: string; seconds: number }
-export type SongList = { name: string; tracks: Track[] }
-/** As many songs as Spotify shows of one list to people without an account. */
+/** `more`: the list goes on after these. `missing`: how many songs could not be read. */
+export type SongList = { name: string; tracks: Track[]; more?: boolean; missing?: number }
+/** Where the player Spotify offers to other websites stops. */
 export const MOST_TRACKS = 100
 
 /** The songs of a public playlist or album, from the player Spotify offers to other websites. */
@@ -193,11 +195,17 @@ export function readList(html: string): SongList | undefined {
       const id = /^spotify:track:([A-Za-z\d]+)$/.exec(t.uri)?.[1]
       return id ? [{ id, title: t.title, artist: t.subtitle.replace(/\u00a0/g, ' '), seconds: Math.round(t.duration / 1000) }] : []
     })
-    return tracks.length ? { name: (entity.name || entity.title || 'Spotify').trim(), tracks } : undefined
+    return tracks.length ? { name: (entity.name || entity.title || 'Spotify').trim(), tracks, ...(entity.trackList.length >= MOST_TRACKS && { more: true }) } : undefined
   } catch { return undefined }
 }
 export async function fetchList(url: string): Promise<SongList> {
   const list = readList((await native.fetchText({ url: url.replace('open.spotify.com/', 'open.spotify.com/embed/') })).text)
   if (!list) throw new Error('This list could not be opened. It may be private, or empty.')
-  return list
+  const once = (tracks: Track[]) => [...new Map(tracks.map((t) => [t.id, t])).values()]
+  if (!list.more) return { ...list, tracks: once(list.tracks) }
+  const long = await readLongList(url).catch(() => undefined)
+  // The first songs are known either way; the page only has to bring the others.
+  if (!long || long.tracks.length < list.tracks.length) return { name: list.name, tracks: once(list.tracks), more: true }
+  const known = new Map(list.tracks.map((t) => [t.id, t]))
+  return { name: list.name, tracks: once(long.tracks.map((t) => known.get(t.id) ?? t)), missing: long.missing }
 }

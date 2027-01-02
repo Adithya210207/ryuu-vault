@@ -71,7 +71,7 @@ export function excerpt(text: string, words: string[], size = 1200): string {
 function card(n: number, item: Item, texts: Texts | undefined, words: string[]) {
   const long = n <= 6 ? 1500 : 400
   return [
-    `[${n}] ${item.title}`, `Folder: ${item.folder} / ${item.theme}. Saved ${new Date(item.added).toDateString()}.${item.creator ? ` By ${item.creator}.` : ''}`,
+    `[${n}] ${item.title}`, `Folder: ${[item.folder, item.theme, ...(item.sub ?? [])].join(' / ')}. Saved ${new Date(item.added).toDateString()}.${item.creator ? ` By ${item.creator}.` : ''}`,
     item.summary && `Summary: ${item.summary}`, item.tags.length && `Tags: ${item.tags.join(', ')}`,
     item.notes.length && `AI notes: ${item.notes.map((x) => `${x.kind}: ${x.text}${x.use ? ` (${x.use})` : ''}${x.link ? ` ${x.link}` : ''}${x.at !== undefined ? ` (at ${x.at}s)` : ''}${x.unsure ? ' (unsure)' : ''}`).join(' | ').slice(0, 3000)}`,
     texts?.caption && `Caption: ${excerpt(texts.caption, words, 500)}`, texts?.onScreen && `On screen: ${excerpt(texts.onScreen, words, 500)}`,

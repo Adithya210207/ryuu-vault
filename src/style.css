@@ -38,7 +38,7 @@ h1 { font-size: 32px; letter-spacing: -0.025em; } h2 { font-size: 21px; } h3 { f
 main { padding: calc(var(--top) + 22px) 20px calc(var(--tabs) + 32px); display: grid; gap: 20px; align-content: start; grid-template-columns: minmax(0, 1fr); }
 section { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .top { display: flex; align-items: center; gap: 12px; min-height: 44px; }
-.top-text { flex: 1; min-width: 0; } .top h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-bottom: 2px; } .top p { color: var(--muted); }
+.top-text { flex: 1; min-width: 0; } .top h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; padding-bottom: 2px; } .app:not(.wide) .top h1.long { font-size: 22px; } .top p { color: var(--muted); }
 .tabs { position: fixed; z-index: 20; left: 50%; bottom: calc(14px + var(--bottom)); translate: -50% 0; display: flex; gap: 4px; padding: 7px; border-radius: 99px; background: #fff; box-shadow: 0 12px 30px rgb(40 60 70 / 0.22); }
 .tabs a { display: grid; place-items: center; width: 60px; height: 48px; border-radius: 99px; color: var(--muted); transition: background 0.25s var(--ease), color 0.25s; }
 .tabs a[aria-current] { background: var(--ink); color: #fff; }
@@ -73,6 +73,7 @@ section { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .search { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: 17px; background: #fff; box-shadow: var(--lift-s); max-width: 640px; }
 .search input { flex: 1; min-width: 0; height: 46px; border: 0; outline: 0; background: none; font-size: 16px; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 16px 18px; border-radius: 22px; background: #fff; box-shadow: var(--lift-s); }
+.notice.check { flex-wrap: nowrap; } .checks { display: grid; gap: 12px; }
 .notice > p, .notice > div:not(.row) { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .empty { display: grid; justify-items: center; gap: 14px; padding: 40px 12px; text-align: center; } .empty p { max-width: 40ch; color: var(--muted); } .empty > .icon { color: var(--deep); }
 .toast-area { position: fixed; z-index: 40; inset: auto 16px calc(var(--tabs) + 14px); display: grid; justify-items: center; pointer-events: none; } .wide .toast-area { bottom: 26px; }
@@ -153,6 +154,12 @@ main.is-chat { padding: 0; height: calc(100dvh - var(--tabs)); grid-template-row
 .setting.stack { flex-wrap: wrap; } .setting.stack > span { flex: 1 1 260px; }
 .saved { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .media video:fullscreen { border-radius: 0; box-shadow: none; }
+/* Going from file to file with a finger: sideways belongs to the page, up and down and zooming to the browser. */
+.item, .playing-now { touch-action: pan-y pinch-zoom; } #root { overflow-x: clip; } .playing-song { display: grid; justify-items: center; gap: 18px; width: 100%; }
+.leave { display: none; } .media:fullscreen { display: grid; place-items: center; align-content: center; padding: 0; background: #000; } .media:fullscreen:has(.song, .document, .notice) { padding: 24px; background: var(--haze); }
+.media:fullscreen:not(:has(> figure video)) > .leave { display: grid; position: absolute; top: calc(var(--top) + 14px); right: 14px; }
+.media:fullscreen > figure { height: 100dvh; align-content: center; } .media:fullscreen > figure > :is(img, video) { width: 100vw; height: 100dvh; max-width: none; max-height: none; object-fit: contain; border-radius: 0; box-shadow: none; }
+.media:fullscreen .slides { max-width: none; border-radius: 0; box-shadow: none; background: #000; } .media:fullscreen .track figure { height: calc(100dvh - 44px); } .media:fullscreen .dots { background: #fff; }
 .words { padding: 14px 18px; border-radius: 20px; background: #fff; box-shadow: var(--lift-s); } .words summary { font-weight: 600; cursor: pointer; } .words p { margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; max-height: 50dvh; overflow-y: auto; } .words .pill { margin-top: 12px; }
 
 /* ---- music */
@@ -181,7 +188,7 @@ main.is-chat { padding: 0; height: calc(100dvh - var(--tabs)); grid-template-row
 .chosen-acts { display: flex; flex-wrap: wrap; gap: 8px; } .chosen-acts > * { flex: 1 1 104px; min-width: 0; } .app:has(.chosen) { --tabs: calc(200px + var(--bottom)); }
 .sleep { display: flex; align-items: center; gap: 8px; color: var(--muted); } .choose.long { max-height: none; } .choose.long li { border-radius: 18px; background: #fff; box-shadow: var(--lift-s); } .choose.long label { padding: 10px 14px; }
 .segments.kinds { max-width: 560px; } .segments.kinds button { padding: 6px 4px; line-height: 1.2; } .segments.kinds small { display: block; font-size: 13px; opacity: 0.8; } .segments.kinds { border-radius: 28px; } .segments.kinds button { border-radius: 23px; }
-.skill { display: grid; gap: 6px; } .skill-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .skill-name b { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; } .gh { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 99px; background: var(--haze); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; } .gh .icon { fill: currentColor; color: var(--deep); }
+.skill { display: grid; gap: 6px; } .skill-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .skill-name b { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; } .gh { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 99px; background: var(--haze); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; } .gh .icon { fill: currentColor; color: var(--deep); } .pill.all { justify-self: start; }
 .froms { display: grid; gap: 6px; margin-top: 12px; } .froms > small { color: var(--muted); font-size: 14px; } .from { display: flex; align-items: center; gap: 12px; padding: 7px; border-radius: 18px; background: var(--haze); } .from:hover .mini-text b { text-decoration: underline; }
 .door { min-height: 100dvh; align-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; } .door img { width: 92px; height: 92px; border-radius: 26px; box-shadow: var(--lift); } .door form { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; max-width: 360px; } .door .big { margin-top: 8px; }
 

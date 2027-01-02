@@ -121,6 +121,13 @@ export function previous() {
   const to = timeNow() > 4 ? undefined : step(-1, state.loop !== 'off')
   if (to === undefined) seek(0); else void load(to)
 }
+/** The song before this one, also in the middle of it. */
+export function before() { seek(0); previous() }
+/** Goes on with another song of the list that is on, or with that song's own folder. */
+export function goTo(item: Item, around: Item[]) {
+  const at = state.songs.indexOf(item.id)
+  if (at >= 0) jump(at); else void playSongs(around, item)
+}
 export function jump(index: number) { if (onPhone) act('jump', index); else { void load(index); if (state.shuffle) mix() } }
 export function seek(at: number) { set({ at }); if (onPhone) act('seek', at); else if (sound) sound.currentTime = at }
 export function setShuffle(shuffle: boolean) { set({ shuffle, at: timeNow() }); keepHabits(); if (onPhone) act('shuffle', shuffle); else mix() }

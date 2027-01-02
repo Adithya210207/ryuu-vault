@@ -27,6 +27,8 @@ export type Native = {
   /** Plain download of a direct file link. */
   fetchFile(o: { job: string; url: string; name: string }): Promise<{ files: Loose[] }>
   fetchText(o: { url: string }): Promise<{ text: string }>
+  /** Opens a public Spotify list where nobody sees it, and runs `script` in it until that gives a text. */
+  readPage(o: { url: string; script: string }): Promise<{ text: string }>
   cancel(o: { job: string }): Promise<void>
 
   place(o: { temp: string; path: string }): Promise<void>
@@ -54,6 +56,10 @@ export type Native = {
   share(o: { paths: string[] }): Promise<void>
   /** Address the page can use to show or play a library file. */
   address(o: { path: string }): Promise<{ url: string }>
+  /** Phone only: a wide video in full screen lies on its side, anything else stands. */
+  turn?(o: { wide: boolean }): Promise<void>
+  /** Windows only: keeps the screen full when the next file is called with the touchpad. */
+  fill?(): Promise<unknown>
 
   /** The key is kept encrypted on the native side and never handed back to the page. */
   keySaved(): Promise<{ saved: boolean }>

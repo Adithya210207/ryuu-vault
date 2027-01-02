@@ -33,6 +33,10 @@ export type Item = {
   url?: string
   folder: string
   theme: string
+  /** The folder inside the theme, and the one inside that. */
+  sub?: string[]
+  /** True once the user has chosen the folder inside the theme, or none: never moved within the theme after that. */
+  kept?: boolean
   /** A new theme Gemini would like, waiting for the user's yes. */
   suggested?: string
   kind: Kind
@@ -62,6 +66,8 @@ export type Item = {
   judged?: string
   /** True once its text was looked through for AI notes a second time, or needs no second look. */
   noted?: number
+  /** What is known to be missing from its AI notes, in plain words. */
+  check?: string
   /** AI notes the user removed. */
   dropped?: NoteId[]
   /** How carefully it was read: see READING. Missing for files read before that was counted. */
@@ -82,8 +88,8 @@ export type Item = {
 /** What to fetch from a link. `parts` are the chosen items of a multi-item post, counted from 1. */
 export type Want = { audioOnly?: boolean; parts?: number[] }
 
-/** Kept apart from the item because it is long and only search needs it. `parts` is a long recording written down so far. */
-export type Texts = { id: string; caption: string; transcript: string; onScreen: string; parts?: string[] }
+/** Kept apart from the item because it is long and only search needs it. `parts` is a long recording written down so far; `raw` is Gemini's whole answer as it came, so that better rules can be tried on it without asking again. */
+export type Texts = { id: string; caption: string; transcript: string; onScreen: string; parts?: string[]; raw?: string }
 
 export type Proposal = { type: 'theme' | 'rename' | 'tag'; itemId: string; value: string; state: 'asked' | 'done' | 'declined' }
 export type Message = { role: 'user' | 'ryuu'; text: string; items?: string[]; proposals?: Proposal[]; at: number }
@@ -92,7 +98,7 @@ export type Thread = { id: string; title: string; messages: Message[]; updated: 
 /** A new folder or theme whose fitting files still have to be found. `seen` and `was` are what has been done so far. */
 export type Check = { kind: 'folder' | 'theme'; name: string; songs?: boolean; seen?: string[]; was?: Moved['was'] }
 /** What was moved into it, and where each file was before. */
-export type Moved = { kind: Check['kind']; name: string; was: { id: string; folder: string; theme: string }[] }
+export type Moved = { kind: Check['kind']; name: string; was: { id: string; folder: string; theme: string; sub?: string[] }[] }
 
 export const UNSORTED = 'Unsorted'
 /** Not a theme but a view: the starred files of one level-one folder, wherever in it they are. */

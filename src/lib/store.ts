@@ -2,10 +2,12 @@
 import { useSyncExternalStore } from 'react'
 import { db } from './db'
 import { explain, fetchList, fetchMedia, fetchSong, findSong, look, type Preview, type SongList } from './engine'
-import { chooseModel, chosenModel, fitting, forgetLimits, GeminiProblem, limitedUntil, notesIn, patiently, readFile, rehome, wholePrompt, STAY, transcribe, type Input, type Reading } from './gemini'
-import { brokenOff, placeFor, safeName, usefulName } from './names'
-import { findProject } from './github'
-import { joinNotes, looksMissed, sortOut, withChoices, withProjects } from './notes'
+import { chooseModel, chosenModel, fitting, forgetLimits, GeminiProblem, limitedUntil, notesIn, onlyRefused, patiently, readFile, recipe, rehome, wholePrompt, STAY, transcribe, type Input, type Reading } from './gemini'
+import { brokenOff, callsOut, placeFor, safeName, usefulName } from './names'
+import { findProject, forAssistants } from './github'
+import { nameKey, tidy } from './repeats'
+import { addMissed, asSkill, CODING, leftOut, looksMissed, maybeSkills, missing, pluginsOut, sortOut, withChoices, withoutPieces, withProjects } from './notes'
+import { allInside, atOf, below, childrenOf, DEEPEST, isIn, sameAt, type At } from './inside'
 import { inBackground, native, onPhone, type Ask, type Loose, type Shared } from './native'
 import { FILES, findLinks, isSound, MAIN_FOLDERS, OLD_FOLDERS, SONGS, readLink, type Link } from './sources'
 import { FAVOURITES, FIRST_SONG_THEMES, FIRST_THEMES, isLinked, UNSORTED, type AiNote, type Check, type Item, type Kind, type Moved, type SavedFile, type SongChoice, type Texts, type Want } from './types'
@@ -22,6 +24,8 @@ type State = {
   backup?: { left: number; total: number; problem?: string }
   /** Level-one folders the user made; the others appear by themselves. */
   folders: string[]; progress: Record<string, number>
+  /** Folders the user made inside a theme. */
+  inside: At[]
   keySaved: boolean
   /** The Gemini model the user chose; '' is Auto. */
   model: string
@@ -31,7 +35,7 @@ type State = {
   checking?: string; moved?: Moved
   message?: { text: string; item?: string; at: number }
 }
-let state: State = { ready: false, items: [], phone: [], themes: FIRST_THEMES, songThemes: FIRST_SONG_THEMES, folders: [], lock: false, unlocked: false, progress: {}, keySaved: false, model: '' }
+let state: State = { ready: false, items: [], phone: [], themes: FIRST_THEMES, songThemes: FIRST_SONG_THEMES, folders: [], inside: [], lock: false, unlocked: false, progress: {}, keySaved: false, model: '' }
 const listeners = new Set<() => void>()
 function set(change: Partial<State>) {
   state = { ...state, ...change }
@@ -41,7 +45,7 @@ export const getState = () => state
 export const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 export const useStore = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, getState)
 let all: { items: Item[]; phone: Item[]; hide: boolean; both: Item[] } | undefined
-const mask = (i: Item): Item => ({ id: i.id, key: i.key, folder: i.folder, theme: i.theme, kind: i.kind, title: 'Private file', summary: '', tags: [], notes: [], files: i.files.map((f) => ({ ...f, path: '' })), private: true, masked: true, status: i.status, added: i.added })
+const mask = (i: Item): Item => ({ id: i.id, key: i.key, folder: i.folder, theme: i.theme, sub: i.sub, kind: i.kind, title: 'Private file', summary: '', tags: [], notes: [], files: i.files.map((f) => ({ ...f, path: '' })), private: true, masked: true, status: i.status, added: i.added })
 /** This device's files and the phone's together. A file that is on both counts once, as the one that is here. */
 export function everything(): Item[] {
   const { items, phone } = state
@@ -111,12 +115,13 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** Finds a free name and puts the file there, stepping past files Ryuu does not know about. */
-async function settle(folder: string, theme: string, name: string, ending: string, part: number | undefined, own: string | undefined, act: (path: string) => Promise<void>): Promise<string> {
+async function settle(folder: string, theme: string, sub: string[] | undefined, name: string, ending: string, part: number | undefined, own: string | undefined, act: (path: string) => Promise<void>): Promise<string> {
   const used = new Set(state.items.flatMap((i) => i.files.map((f) => f.path.toLowerCase())))
   if (own) used.delete(own.toLowerCase())
   for (;;) {
-    const path = placeFor(folder, theme, name, ending, (p) => used.has(p.toLowerCase()), part)
-    if (path === own) return path
+    const path = placeFor(folder, theme, name, ending, (p) => used.has(p.toLowerCase()), part, sub)
+    // Only other capitals: to the device that is the same place, and the file would be in its own way.
+    if (own && same(path, own)) return own
     try { await act(path); return path } catch (e) {
       if (!/already exists/i.test(String((e as Error)?.message))) throw e
       used.add(path.toLowerCase())
@@ -125,7 +130,8 @@ async function settle(folder: string, theme: string, name: string, ending: strin
 }
 
 /**
- * Moves an item's files to match its folder, theme and title. The user's own files stay where they are:
+ * Moves an item's files to match its folder, theme and title. In another theme it is in no folder inside that, unless `more` names one.
+ * The user's own files stay where they are:
  * their folder and theme exist only in Ryuu, unless `bring` says the user wants them moved in.
  */
 function arrange(id: string, theme: string, title: string, more: Partial<Item> = {}, bring = false): Promise<Item | undefined> {
@@ -133,15 +139,17 @@ function arrange(id: string, theme: string, title: string, more: Partial<Item> =
     const item = itemOf(id)
     if (!item) return undefined
     const folder = more.folder ?? item.folder
+    const stays = folder === item.folder && theme === item.theme
+    const sub = 'sub' in more ? more.sub : stays ? item.sub : undefined
     const files: SavedFile[] = [...item.files]
     for (const [i, file] of files.entries()) {
       if (isLinked(file) && !bring) continue
-      const path = await settle(folder, theme, safeName(title) || 'File', endingOf(file.path), files.length > 1 ? i + 1 : undefined, file.path, (to) => native.move({ from: file.path, to }))
+      const path = await settle(folder, theme, sub, safeName(title) || 'File', endingOf(file.path), files.length > 1 ? i + 1 : undefined, file.path, (to) => native.move({ from: file.path, to }))
       files[i] = { ...file, path }
       // Saved after every file, so the list is right even if a later one cannot be moved.
       await change(id, { files: [...files] })
     }
-    return change(id, { ...more, theme, title })
+    return change(id, { ...(stays ? {} : { kept: undefined }), ...more, theme, title, sub: sub?.length ? sub : undefined })
   })
 }
 
@@ -173,7 +181,7 @@ async function land(id: string, found: Loose[], title: string, caption: string):
     if (!item) { await discard(found); return }
     const files: SavedFile[] = []
     for (const [i, f] of found.entries()) {
-      const path = f.linked ?? await settle(item.folder, UNSORTED, safeName(title) || 'File', endingOf(f.name), found.length > 1 ? i + 1 : undefined, undefined, (to) => native.place({ temp: f.temp, path: to }))
+      const path = f.linked ?? await settle(item.folder, UNSORTED, undefined, safeName(title) || 'File', endingOf(f.name), found.length > 1 ? i + 1 : undefined, undefined, (to) => native.place({ temp: f.temp, path: to }))
       files.push({ path, mime: f.mime, size: f.size, hash: f.hash })
       await change(id, { files: [...files] })
     }
@@ -281,6 +289,7 @@ async function fetchAll() {
       const next = state.items.filter((i) => i.status === 'waiting').at(-1)
       if (!next) break
       await native.busy({ text: next.title === 'New file' ? 'Saving a file' : `Saving ${next.title}` }).catch(() => undefined)
+      await plan(Date.now() + 15 * 60_000)
       try { await fetchItem(next) } catch (e) {
         await change(next.id, { status: 'failed', problem: /cancelled/i.test(String(e)) ? 'You stopped this download.' : explain(e) })
       }
@@ -289,12 +298,14 @@ async function fetchAll() {
       if (next.url && state.items.some((i) => i.status === 'waiting' && i.url)) await new Promise((r) => setTimeout(r, 3000))
     }
   } finally { fetching = false }
+  // The last one may have failed, and the songs before it still wait for their themes.
+  void sortAll()
   await rest()
 }
 
 /** Tells Android when all work is done, so the notice disappears and the closed-app page can stop. */
 async function rest() {
-  if (taking || fetching || sorting || filling) return
+  if (taking || listing || fetching || sorting || filling) return
   await (inBackground ? native.finished() : native.busy({ text: '' })).catch(() => undefined)
 }
 
@@ -305,7 +316,7 @@ export async function save(text: string, want?: Want): Promise<Item[]> {
   const all: Item[] = []
   let repeated: Item | undefined
   for (const link of links) {
-    if (link.kind === 'list') { try { all.push(...await saveList(await fetchList(link.url))) } catch (e) { say((e as Error).message) } continue }
+    if (link.kind === 'list') { await keepLists([...lists.filter((l) => l.url !== link.url), { url: link.url }]); void readLists(); continue }
     const old = state.items.find((i) => i.key === link.key)
     if (old?.status === 'failed') { await change(old.id, { status: 'waiting', problem: undefined, want }); all.push(old) }
     else if (old) { repeated = old; all.push(old) }
@@ -320,6 +331,31 @@ export async function save(text: string, want?: Want): Promise<Item[]> {
 let albumFor: ((name: string, songs: string[]) => Promise<void>) | undefined
 let sameSong: ((gone: string, kept: string) => void) | undefined
 export const whenSongs = (list: NonNullable<typeof albumFor>, twin: NonNullable<typeof sameSong>) => { albumFor = list; sameSong = twin }
+
+/** Playlists that are still to be read. Written down, because a long one takes a while and Ryuu may be closed or opened meanwhile. `later`: something was wrong while nobody could see it. */
+let lists: { url: string; later?: true }[] = []
+const keepLists = (next: typeof lists) => { lists = next; return db.put('misc', 'lists', next) }
+const nextList = () => lists.find((l) => !inBackground || !l.later)
+let listing = false
+async function readLists() {
+  if (listing) return
+  listing = true
+  try {
+    for (let next = nextList(); next; next = nextList()) {
+      const { url } = next
+      await native.busy({ text: 'Looking at a playlist' }).catch(() => undefined)
+      let problem = ''
+      try {
+        const list = await fetchList(url)
+        await saveList(list)
+        if (list.missing || list.more) problem = `${list.missing ? `${list.missing} songs` : 'Some songs'} of ${list.name} could not be read. Save the same link again to get them.`
+      } catch (e) { problem = (e as Error).message }
+      await keepLists(problem && inBackground ? lists.map((l) => (l.url === url ? { url, later: true } : l)) : lists.filter((l) => l.url !== url))
+      if (problem) say(problem)
+    }
+  } finally { listing = false }
+  await rest()
+}
 
 /** Every song of a playlist, in its order, and an album with the same name that holds them. */
 export async function saveList({ name, tracks }: SongList): Promise<Item[]> {
@@ -375,11 +411,20 @@ export function moments(seconds: number): number[] {
   return [...at, Math.max(seconds - 0.2, 0)].map((s) => Math.round(s * 10) / 10)
 }
 
+const sizeOf = (input: Input[]) => input.reduce((sum, p) => sum + ('data' in p ? p.data.length : 0), 0)
+/** Every second picture goes until they fit; the last one stays. */
+function fitted<T extends { data: string }>(frames: T[], room: number): T[] {
+  while (frames.length > 1 && frames.reduce((sum, f) => sum + f.data.length, 0) > room) frames = frames.filter((_, i) => (frames.length - 1 - i) % 2 === 0)
+  return frames
+}
 async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speech?: string; seconds?: number }> {
   const input: Input[] = []
   const [file] = item.files
-  if (item.kind === 'photo' || item.files.some((f) => f.mime.startsWith('image/'))) {
-    for (const f of item.files.filter((f) => f.mime.startsWith('image/')).slice(0, 10)) input.push({ type: 'image', data: (await native.read({ path: f.path, width: 1280 })).data, mime_type: 'image/jpeg' })
+  // Instagram takes up to 20 pictures in one post. Many are sent a little smaller, so that all of them fit.
+  const pictures = item.files.filter((f) => f.mime.startsWith('image/')).slice(0, 20)
+  for (const [n, f] of pictures.entries()) {
+    if (pictures.length > 1) input.push({ type: 'text', text: `Picture ${n + 1} of ${pictures.length} of this post:` })
+    input.push({ type: 'image', data: (await native.read({ path: f.path, width: pictures.length > 10 ? 1024 : 1280 })).data, mime_type: 'image/jpeg' })
   }
   let speech: string | undefined
   let long: number | undefined
@@ -403,9 +448,21 @@ async function gather(item: Item, texts: Texts): Promise<{ input: Input[]; speec
     }
     if (media.mime.startsWith('video/')) {
       let { frames } = await native.frames({ path: media.path, at: moments(seconds), width: 768 })
-      while (frames.length > 1 && frames.reduce((sum, f) => sum + f.data.length, 0) > MOST) frames = frames.filter((_, i) => (frames.length - 1 - i) % 2 === 0)
+      frames = fitted(frames, MOST - sizeOf(input))
       for (const f of frames) input.push({ type: 'text', text: `Picture at ${f.at} seconds:` }, { type: 'image', data: f.data, mime_type: 'image/jpeg' })
     }
+  }
+  // A post can hold more videos than one. The others are short, and get fewer pictures each.
+  const others = item.files.filter((f) => f !== media && /^(video|audio)\//.test(f.mime)).slice(0, 19)
+  for (const [n, f] of others.entries()) {
+    const { seconds } = await native.length({ path: f.path })
+    const { data } = await native.sound({ path: f.path, from: 0, seconds: STRETCH })
+    const said = data && await patiently(() => { mayRead(item.id); return transcribe(data) })
+    if (said && !speech?.includes(said)) speech = [speech, said].filter(Boolean).join('\n')
+    if (!f.mime.startsWith('video/')) continue
+    const all = moments(seconds), each = Math.max(1, Math.ceil(all.length / Math.max(4, Math.floor(60 / others.length))))
+    const frames = fitted((await native.frames({ path: f.path, at: all.filter((_, i) => i % each === 0), width: 768 })).frames, 1.25 * MOST - sizeOf(input))
+    input.push({ type: 'text', text: `Pictures of video ${n + 2} of this post. Give no seconds for what is in them:` }, ...frames.map((p) => ({ type: 'image' as const, data: p.data, mime_type: 'image/jpeg' })))
   }
   // Of any other kind of file Gemini only gets the name, so there is no need to read it.
   const pdf = file.mime === 'application/pdf'
@@ -437,7 +494,9 @@ async function finishPrompts(item: Item, notes: AiNote[], seconds?: number): Pro
     try {
       const { frames } = await native.frames({ path: video.path, at, width: 768 })
       const got = await patiently(() => { mayRead(item.id); return wholePrompt(n.text, frames.map((f) => ({ type: 'image' as const, data: f.data, mime_type: 'image/jpeg' }))) })
-      if (got.text.trim().length > n.text.length) done.set(n, { ...n, text: got.text.trim(), unsure: !got.whole })
+      const text = got.text.trim()
+      // Longer, or the same with its end in sight: some prompts simply have no full stop.
+      if (text.length > n.text.length || (got.whole && text.length > n.text.length * 0.9)) done.set(n, { ...n, text: text.length > n.text.length ? text : n.text, unsure: !got.whole })
     } catch { /* it stays as it was, marked unsure */ }
   }
   return notes.map((n) => done.get(n) ?? n)
@@ -454,50 +513,64 @@ async function sortItem(item: Item, again = false) {
     item.again && `The owner read your earlier description of this file and says what is wrong with it: ${item.again}`,
     (speech ?? texts.transcript) && `Its text or speech, already written down word for word:\n${speech ?? texts.transcript}`].filter(Boolean).join('\n')
   let judged = ''
-  const got: Reading = await patiently(() => { mayRead(item.id); judged = themesNow(); return readFile(state.themes, item.placed ? [] : state.folders, about, input) })
+  // The folder inside the theme is chosen in this same reading, so it costs nothing extra. Not for a file the user has put in its place.
+  const choices = item.placed ? [] : state.folders
+  const deeper = item.kept || item.sub?.length ? [] : below(inside(), []).filter((p) => (p[0] === item.folder && (!item.placed || same(p[1], item.theme))) || choices.includes(p[0]))
+  const namesOf = (p: At) => (p[0] === item.folder ? p.slice(1) : p).join(' / ')
+  const got: Reading = await patiently(() => { mayRead(item.id); judged = themesNow(); return readFile(state.themes, choices, about, input, deeper.map(namesOf)) })
   const words = [got.summary, texts.caption, speech ?? texts.transcript, got.onScreen].join('\n')
-  const found = withProjects(await finishPrompts(item, sortOut(got.notes, words), seconds), words, got.summary)
+  let read = got.notes
+  if (got.making && !sortOut(read, words).some((n) => n.kind === 'prompt')) try { read = [...await patiently(() => { mayRead(item.id); return recipe(words) }), ...read] } catch (e) { onlyRefused(e) }
+  const found = withProjects(withoutPieces(await finishPrompts(item, sortOut(read, words), seconds)), words, got.summary)
   mayRead(item.id)
   const now = itemOf(item.id)!
-  await db.put('texts', item.id, { ...texts, parts: undefined, transcript: speech ?? texts.transcript, onScreen: got.onScreen } satisfies Texts)
+  await db.put('texts', item.id, { ...texts, parts: undefined, transcript: speech ?? texts.transcript, onScreen: got.onScreen, raw: got.raw } satisfies Texts)
   // Tags of the user's own stay. Where it is not known whose they are, only doubles such as "3dlighting" go.
   const bare = (t: string) => t.replace(/[^\p{L}\p{M}\p{N}]/gu, '')
   const given = [...new Map(got.tags.map((t) => t.trim().toLowerCase().replace(/^#/, '')).filter(Boolean).map((t) => [bare(t), t])).values()].slice(0, 10)
   const kept = again ? now.tags.filter((t) => !now.given?.includes(t) && !given.some((g) => bare(g) === bare(t))) : []
-  const notes = withChoices(now, found)
+  // Not when the owner said the file was read wrongly: then the old skills may be what is wrong.
+  const notes = withChoices(now, again && item.read !== undefined ? [...found, ...leftOut(now.notes, found, words)] : found)
   const said = state.themes.find((t) => same(t, got.theme)) ?? 'Other'
   // Gemini knows that it is about the making, and yet now and then goes by what the thing looks like.
   const listed = themeWith(got.making && !MAKING.test(said) && state.themes.includes(AI_THEME) ? AI_THEME : said, notes)
   // A theme the user picked while Gemini was reading wins.
-  const theme = now.theme === UNSORTED || (now.again !== undefined && !now.placed && listed !== 'Other') ? listed : now.theme
+  // A theme the owner made is left alone when everything is read once more: they may have said yes to it, which is not written down.
+  const mine = item.read !== undefined && !FIRST_THEMES.includes(now.theme) && state.themes.includes(now.theme)
+  const theme = now.theme === UNSORTED || (now.again !== undefined && !now.placed && !mine && listed !== 'Other') ? listed : now.theme
   const wish = safeName(got.newTheme ?? '', 40)
-  const title = now.named ? now.title : brokenOff(now.title, texts.caption) || (got.nameSays === false && now.title.split(/\s+/).length <= 3 && now.title !== 'New file') ? safeName(got.title) || now.title : usefulName(now.title === 'New file' ? undefined : now.title, texts.caption) ?? (safeName(got.title) || now.title)
+  const title = now.named ? now.title : brokenOff(now.title, texts.caption) || callsOut(now.title) || (got.nameSays === false && now.title.split(/\s+/).length <= 3 && now.title !== 'New file') ? safeName(got.title) || now.title : usefulName(now.title === 'New file' ? undefined : now.title, texts.caption) ?? (safeName(got.title) || now.title)
   const folder = now.placed || !got.folder || got.folder === STAY ? undefined : state.folders.find((f) => same(f, got.folder!))
+  // Only in the theme and folder it really goes to, and only where that folder still is.
+  const to = now.kept || now.sub?.length ? undefined : deeper.find((p) => same(namesOf(p), got.inside ?? '') && p[0] === (folder ?? now.folder) && same(p[1], theme) && inside().some((q) => sameAt(p, q)))
   await arrange(item.id, theme, title, {
-    ...(folder ? { folder } : {}), status: 'ready', problem: undefined, tries: undefined, again: undefined, read: READING, judged, summary: got.summary.trim(), seconds: now.seconds ?? seconds,
+    ...(folder ? { folder } : {}), ...(to ? { sub: to.slice(2) } : {}), status: 'ready', problem: undefined, tries: undefined, again: undefined, read: READING, judged, summary: got.summary.trim(), seconds: now.seconds ?? seconds,
     tags: [...given, ...kept], given,
-    notes, noted: looksMissed(notes, words) ? undefined : NOTED,
+    notes, noted: looksMissed(notes, words) ? undefined : NOTED, check: got.making ? missing(speech ? about : `${about}\n${got.onScreen}`, found, got.reached, now.seconds ?? seconds) : undefined,
     suggested: listed === 'Other' && wish && !state.themes.some((t) => same(t, wish)) ? wish : undefined,
   })
 }
 
+/** How often a file may go unanswered, over about an hour, before the others go ahead for good. A busy Gemini often is so for a while. */
+const TRIES = 5
 let sorting = false
 let pausedUntil = 0
 let badKey = false
 const inLine = (now = false) => state.items.filter((i) => i.status === 'unsorted' && !i.private && (now || i.problem !== UNREADABLE))
 
 /** Gemini cannot be used: everything stays in line until `until`, also when Ryuu is closed meanwhile. */
-function pause(e: GeminiProblem) {
+function pause(e: GeminiProblem, tries = e.tries ?? 1) {
   const limit = e.reason === 'limit'
   badKey = e.reason === 'key'
-  // A short limit that comes back again and again is given more time.
-  pausedUntil = limit ? Math.max(e.until ?? 0, Date.now() + 10 * 60_000) : Date.now() + (badKey ? 60 : 2) * 60_000
+  // A short limit that comes back again and again is given more time. So is a Gemini that does not answer: 2 minutes, then 4, up to 30.
+  pausedUntil = limit ? Math.max(e.until ?? 0, Date.now() + 10 * 60_000) : Date.now() + (badKey ? 60 : Math.min(30, 2 ** Math.max(1, tries))) * 60_000
   set({ refresh: limit ? pausedUntil : undefined })
 }
 /** Asks Android to open the closed app's page when there is something to go on with. */
 async function plan(at: number) {
+  const saving = nextList() || state.items.some((i) => i.status === 'waiting')
   const waiting = state.keySaved && !badKey && (inLine().length || checks.length || unfinished())
-  await native.wakeAt({ at: waiting ? at : 0 }).catch(() => undefined)
+  await native.wakeAt({ at: saving ? Math.min(at, Date.now() + 15 * 60_000) : waiting ? at : 0 }).catch(() => undefined)
 }
 
 /** Sorts everything in line. Stops quietly when Gemini cannot be used and carries on later. */
@@ -519,9 +592,10 @@ export async function sortAll(now = false, forget = now) {
       tried.add(next.id)
       await native.busy({ text: 'Sorting your files' }).catch(() => undefined)
       try { await sortItem(next); if (state.refresh) set({ refresh: undefined }) } catch (e) {
-        const stopped = e instanceof GeminiProblem && e.reason !== 'refused' ? e : undefined
-        await change(next.id, { status: 'unsorted', problem: itemOf(next.id)?.private ? undefined : stopped ? stopped.message : UNREADABLE, ...(stopped?.reason === 'limit' ? { tries: (next.tries ?? 0) + 1 } : {}) })
-        if (stopped) { pause(stopped); break }
+        const tries = (next.tries ?? 0) + 1
+        const stopped = e instanceof GeminiProblem && e.reason !== 'refused' && !(e.reason === 'busy' && tries > TRIES) ? e : undefined
+        await change(next.id, { status: 'unsorted', problem: itemOf(next.id)?.private ? undefined : stopped ? stopped.message : UNREADABLE, ...(stopped?.reason === 'limit' || stopped?.reason === 'busy' ? { tries } : {}) })
+        if (stopped) { pause(stopped, stopped.reason === 'busy' ? tries : 1); break }
       }
     }
   } finally { sorting = false }
@@ -558,8 +632,14 @@ export async function moveNote(id: string, note: AiNote, kind?: AiNote['kind']) 
   if (!kind) return change(id, { notes: item.notes.filter((n) => n !== note), dropped: [...(item.dropped ?? []), was, ...(note.was ? [{ kind: note.kind, text: note.text }] : [])] })
   // Only a skill has a line of its own for what it does.
   const text = note.kind === 'skill' && kind === 'feature' && note.use ? `${note.text}: ${note.use}` : note.text
-  return change(id, { notes: item.notes.map((n) => (n === note ? { ...note, kind, text, was } : n)) })
+  const [, name, use] = (note.kind === 'feature' && kind === 'skill' && /^(.{2,60}?):\s+([\s\S]+)$/.exec(note.text)) || []
+  const notes = item.notes.map((n) => (n === note ? { ...note, kind, text, was, ...(name ? { text: name, use } : {}) } : n))
+  // What a skill does stands with it, and with a tool it is a feature.
+  if (note.kind === 'skill' && kind === 'tool' && note.use && !notes.some((n) => n.kind === 'feature' && nameKey(n.text.split(': ')[0]) === nameKey(note.text))) notes.push({ kind: 'feature', text: `${note.text}: ${note.use}`, at: note.at })
+  return change(id, { notes: kind === 'skill' ? tidy(notes) : notes })
 }
+/** The user looked at what may be missing and is fine with it. */
+export const checked = (id: string) => change(id, { check: undefined })
 export const dropTag = (id: string, tag: string) => change(id, { tags: itemOf(id)?.tags.filter((t) => t !== tag) ?? [] })
 
 /** A favourite shows in Favourites as well; the file itself stays where it is. */
@@ -606,9 +686,15 @@ const isSong = (i: Item) => i.folder === SONGS
 /** Without a real theme: in Other, or for a song, anywhere but in a song theme. */
 const isHomeless = (i: Item) => (isSong(i) ? same(i.theme, 'Other') || !state.songThemes.includes(i.theme) : same(i.theme, 'Other'))
 /** Files without a theme that Gemini has not yet compared with the themes there are now. */
-const homeless = () => state.items.filter((i) => i.status === 'ready' && i.files.length && !i.private && !i.placed && i.again === undefined && isHomeless(i) && i.judged !== themesNow(isSong(i)))
+const homeless = () => state.items.filter((i) => i.status === 'ready' && i.files.length && !i.private && !i.placed && i.again === undefined && !i.sub?.length && isHomeless(i) && i.judged !== themesNow(isSong(i)))
 /** Songs and other files are never asked about together. */
-const nextHomeless = () => { const all = homeless(); return all.filter((i) => isSong(i) === isSong(all[0])).slice(0, BATCH) }
+const nextHomeless = () => {
+  const all = homeless()
+  const others = all.filter((i) => !isSong(i))
+  // While more songs are on their way, 50 are asked about at a time: every question counts against Gemini's small limit.
+  const coming = state.items.some((i) => isSong(i) && (i.status === 'waiting' || i.status === 'downloading'))
+  return (others.length ? others : coming && all.length < 50 ? [] : all).slice(0, BATCH)
+}
 const cardOf = (i: Item, n: number) => (itemOf(i.id)?.private ? [] : [`[${n + 1}] ${i.title} | ${i.folder} / ${i.theme} | ${i.summary} | ${i.tags.join(', ')}`])
 
 /** Looks again at the files in Other, so none stays there once a theme fits it. */
@@ -618,18 +704,23 @@ async function findHomes() {
     const songs = isSong(part[0])
     const judged = themesNow(songs)
     let places: { file: number; theme: string }[] = []
-    try { places = await patiently(() => rehome(themesIn(songs), part.flatMap(cardOf), songs)) } catch (e) {
+    // Songs are not read, so the folder inside the theme is chosen together with the theme.
+    const deeper = songs ? below(inside(), [SONGS]).filter((p) => themesIn(true).some((t) => same(t, p[1]))) : []
+    const namesOf = (p: At) => p.slice(1).join(' / ')
+    try { places = await patiently(() => rehome([...themesIn(songs), ...deeper.map(namesOf)], part.flatMap(cardOf), songs)) } catch (e) {
       // An answer that makes no sense is not asked for again and again.
       if (e instanceof GeminiProblem && e.reason !== 'refused') throw e
     }
     for (const [n, { id }] of part.entries()) {
       const item = itemOf(id)
-      if (!item || item.private || item.placed || isSong(item) !== songs || !isHomeless(item)) continue
-      const theme = themesIn(songs).find((t) => same(t, places.find((p) => p.file === n + 1)?.theme ?? '')) ?? 'Other'
+      if (!item || item.private || item.placed || isSong(item) !== songs || item.sub?.length || !isHomeless(item)) continue
+      const answer = places.find((p) => p.file === n + 1)?.theme ?? ''
+      const to = deeper.find((p) => same(namesOf(p), answer) && inside().some((q) => sameAt(p, q)))
+      const theme = themesIn(songs).find((t) => same(t, to?.[1] ?? answer)) ?? 'Other'
       await change(id, { judged })
       if (theme === item.theme) continue
       try {
-        await arrange(id, theme, item.title, { suggested: undefined })
+        await arrange(id, theme, item.title, { suggested: undefined, ...(to && { sub: to.slice(2) }) })
         // A song that was just saved finds its place quietly.
         if (songs) continue
         const was = { id, folder: item.folder, theme: item.theme }
@@ -651,11 +742,15 @@ async function readOld() {
   for (let all = misread(); all.length; all = misread()) {
     // What the user asked for just now goes first.
     await lookForNew()
-    const item = all.find((i) => i.again !== undefined) ?? all[0]
+    const item = all.reduce((a, b) => ((b.tries ?? 0) < (a.tries ?? 0) ? b : a))
     await native.busy({ text: 'Sorting your files' }).catch(() => undefined)
     try { await sortItem(item, true) } catch (e) {
-      if (e instanceof GeminiProblem && e.reason !== 'refused') throw e
-      await change(item.id, { read: READING, again: undefined })
+      const tries = (item.tries ?? 0) + 1
+      if (e instanceof GeminiProblem && e.reason !== 'refused' && !(e.reason === 'busy' && tries > TRIES)) {
+        if (e.reason === 'busy') { e.tries = tries; await change(item.id, { tries }) }
+        throw e
+      }
+      await change(item.id, { read: READING, again: undefined, tries: undefined })
       if (item.again !== undefined) say('This file could not be read again. Nothing was changed.')
     }
   }
@@ -663,19 +758,65 @@ async function readOld() {
 /** The user saw that a file was described wrongly. `wrong` is what they say about it, if anything. */
 export async function readAgain(id: string, wrong = '') {
   // Heard anew as well, because the transcript may be what is wrong.
-  await change(id, { again: wrong.trim().slice(0, 500), read: undefined })
+  await change(id, { again: wrong.trim().slice(0, 500), read: undefined, tries: -1 })
   void sortAll(true, false)
+}
+
+/** Raised whenever the rules for notes change, so that there is a copy of all notes from before. */
+const RULES = 1
+type Copy = { rules: number; at: number; notes: Record<string, AiNote[]>; places?: Record<string, { theme: string; title: string }>; items?: Item[]; texts?: Texts[] }
+async function copyNotes() {
+  // A mark of its own, because this is asked every minute and the copy holds the whole library.
+  if ((await db.get<number>('misc', 'copied')) === RULES) return
+  if ((await db.get<Copy>('misc', 'notesBefore'))?.rules === RULES) return db.put('misc', 'copied', RULES)
+  const texts = (await db.all<Texts>('texts')).filter((t) => itemOf(t.id))
+  await db.put('misc', 'notesBefore', { rules: RULES, at: Date.now(), items: state.items, texts, notes: Object.fromEntries(state.items.filter((i) => i.notes.length).map((i) => [i.id, i.notes])),
+    places: Object.fromEntries(state.items.map((i) => [i.id, { theme: i.theme, title: i.title }])) } satisfies Copy)
+  await db.put('misc', 'copied', RULES)
+  // Files read before this was looked at. Their text is here, so Gemini is not needed.
+  for (const { id } of state.items.filter((i) => i.status === 'ready' && !i.private && i.files.length && !i.check && (i.theme === AI_THEME || i.notes.some((n) => n.kind === 'prompt')))) {
+    const t = await db.get<Texts>('texts', id)
+    const check = missing([itemOf(id)?.title, t?.caption, t?.transcript || t?.onScreen].filter(Boolean).join('\n'), itemOf(id)?.notes ?? [])
+    if (check) await change(id, { check })
+  }
+}
+/** Puts the notes back as they were before the rules changed, for when new rules turn out to be wrong. */
+export async function restoreNotes() {
+  const copy = await db.get<Copy>('misc', 'notesBefore')
+  for (const t of copy?.texts ?? []) if (itemOf(t.id)) await db.put('texts', t.id, t)
+  for (const { id, theme, title, folder, sub, kept, placed, summary, tags, given, notes, check, suggested, judged, noted } of copy?.items ?? []) {
+    const more = { folder, sub, kept, placed, summary, tags, given, notes, check, suggested, judged, noted, read: READING, again: undefined, tries: undefined }
+    if (itemOf(id)) await arrange(id, theme, title, more).catch(() => change(id, { ...more, theme, title }))
+  }
+  if (copy?.items) return
+  for (const [id, notes] of Object.entries(copy?.notes ?? {})) if (itemOf(id)) await change(id, { notes })
+  for (const [id, { theme, title }] of Object.entries(copy?.places ?? {})) { const now = itemOf(id); if (now && (now.theme !== theme || now.title !== title)) await arrange(id, theme, title) }
+}
+/**
+ * The owner asked for this with version 1.3.9, for that one time only: every file there is now is read again with the better rules.
+ * What they chose themselves stays. Never do this again without asking them: a new name here would repeat it.
+ */
+const ONCE = '1.3.9'
+async function readAllOnce() {
+  if ((await db.get<string>('misc', 'readAll')) === ONCE) return
+  // Only after the copy was made; without it this throws and is tried at the next start.
+  await copyNotes()
+  for (const { id, read = 0 } of state.items.filter((i) => i.status === 'ready' && !i.private && i.files.length && !isSong(i) && i.again === undefined)) await change(id, { again: '', read })
+  await db.put('misc', 'readAll', ONCE)
 }
 
 /** Names that GitHub has no certain project for, so that they are not looked at every minute. */
 const unknown = new Set<string>()
 let linking = false
+/** Files whose tools were looked at, with when they last changed, so that nothing is looked at every minute. */
+const toolsSeen = new Map<string, number | undefined>()
 /** A file often only names a skill. Its page is looked for on GitHub, and kept only when it can be no other. */
 async function linkSkills() {
   if (linking) return
   linking = true
   const open = (n: AiNote) => n.kind === 'skill' && !n.link && !unknown.has(n.text)
   try {
+    await copyNotes()
     for (const { id } of state.items.filter((i) => i.status === 'ready' && !i.private && i.notes.some(open))) {
       for (const { text } of itemOf(id)?.notes.filter(open) ?? []) {
         const link = await findProject(text)
@@ -683,6 +824,22 @@ async function linkSkills() {
         const item = itemOf(id)
         if (item && !item.private) await change(id, { notes: item.notes.map((n) => (n.text === text && open(n) ? { ...n, link, found: true } : n)) })
       }
+    }
+    // A plugin is a tool. And a project on GitHub that is made for assistants is a skill, also when Gemini had it among the tools.
+    for (const { id } of state.items.filter((i) => i.status === 'ready' && !i.private && i.notes.some((n) => n.kind === 'tool' || n.kind === 'skill') && !(toolsSeen.has(i.id) && toolsSeen.get(i.id) === i.changed))) {
+      const text = wordsOf(itemOf(id)!, await db.get<Texts>('texts', id))
+      const before = itemOf(id)
+      const sorted = pluginsOut(before?.notes ?? [], text)
+      if (before && !before.private && sorted !== before.notes) await keepNotes(id, sorted, !!before.noted)
+      for (const { note, repo } of maybeSkills(itemOf(id)?.notes ?? [], text)) {
+        const is = await forAssistants(repo)
+        if (is === 'no' || (is === 'maybe' && !CODING.test(text))) continue
+        const item = itemOf(id)
+        if (!item || item.private || !item.notes.includes(note)) continue
+        const notes = asSkill(item.notes, note, repo, text)
+        await keepNotes(id, notes, !!item.noted)
+      }
+      toolsSeen.set(id, itemOf(id)?.changed)
     }
   } catch { /* no connection, or too many questions just now: later */ } finally { linking = false }
 }
@@ -697,6 +854,8 @@ async function keepNotes(id: string, notes: AiNote[], noted: boolean) {
 }
 /** Projects on GitHub in the text of saved files. Needs no Gemini, so it also works without key or limit. */
 async function addProjects() {
+  // Without the copy nothing is changed.
+  await copyNotes()
   for (const { id } of unnoted()) {
     const t = await db.get<Texts>('texts', id)
     const item = itemOf(id)
@@ -709,7 +868,9 @@ async function addProjects() {
 }
 /** Goes by the speech and text that were written down then, so no file is sent again. */
 async function findNotes() {
+  // A tool may turn out to be the skill that seemed to be missing. GitHub knows that, so Gemini need not be asked.
   await addProjects()
+  if (unnoted().length) await linkSkills()
   for (let part = unnoted().slice(0, 8); part.length; part = unnoted().slice(0, 8)) {
     const texts = new Map(await Promise.all(part.map(async (i) => [i.id, await db.get<Texts>('texts', i.id)] as const)))
     const card = (i: Item, n: number) => {
@@ -718,7 +879,7 @@ async function findNotes() {
     }
     let got: Awaited<ReturnType<typeof notesIn>> = []
     try { got = await patiently(() => notesIn(part.flatMap(card))) } catch (e) { if (e instanceof GeminiProblem && e.reason !== 'refused') throw e }
-    for (const [n, { id }] of part.entries()) await keepNotes(id, joinNotes(itemOf(id)?.notes ?? [], got.filter((f) => f.file === n + 1).flatMap((f) => f.notes)), true)
+    for (const [n, { id }] of part.entries()) await keepNotes(id, addMissed(itemOf(id)?.notes ?? [], got.filter((f) => f.file === n + 1).flatMap((f) => f.notes), itemOf(id) ? wordsOf(itemOf(id)!, texts.get(id)) : ''), true)
   }
 }
 
@@ -742,7 +903,7 @@ export async function runChecks() {
   if (filling || !(checks.length || (state.keySaved && unfinished())) || Date.now() < pausedUntil) return
   filling = true
   try {
-    do { await lookForNew(); await findHomes(); await readOld(); await findNotes() } while (misread().length || homeless().length || checks.length)
+    do { await lookForNew(); await findHomes(); await readOld(); await findNotes() } while (misread().length || nextHomeless().length || checks.length)
   } catch (e) {
     if (!(e instanceof GeminiProblem) || e.reason === 'refused') await keepChecks(checks.slice(1))
     else {
@@ -769,7 +930,7 @@ async function findFor(check: Check): Promise<Moved['was']> {
       if (!item || item.private || item.placed || !exists(check)) continue
       try {
         await arrange(id, check.kind === 'theme' ? check.name : themeIn(check.name, item.theme), item.title, check.kind === 'folder' ? { folder: check.name } : { suggested: undefined })
-        was.push({ id, folder: item.folder, theme: item.theme })
+        was.push({ id, folder: item.folder, theme: item.theme, sub: item.sub })
       } catch { /* a file that cannot be moved stays where it is */ }
     }
     for (const i of part) seen.add(i.id)
@@ -784,9 +945,9 @@ export async function undoMoved() {
   const moved = state.moved
   if (!moved) return
   await keepMoved(undefined)
-  for (const { id, folder, theme } of moved.was) {
+  for (const { id, folder, theme, sub } of moved.was) {
     const item = itemOf(id)
-    if (item && (moved.kind === 'folder' ? item.folder : item.theme) === moved.name) await arrange(id, themeIn(folder, theme), item.title, { folder, placed: true })
+    if (item && (moved.kind === 'folder' ? item.folder : item.theme) === moved.name) await arrange(id, themeIn(folder, theme), item.title, { folder, placed: true, ...(themeIn(folder, theme) === theme && { sub }) })
   }
 }
 export const closeMoved = () => keepMoved(undefined)
@@ -818,13 +979,16 @@ export async function renameFolder(old: string, name: string): Promise<string | 
   if (folder === old) return undefined
   if (allFolders().some((f) => f !== old && same(f, folder))) return `There is already a folder called ${folder}.`
   await keepFolders(state.folders.map((f) => (f === old ? folder : f)))
-  for (const item of state.items.filter((i) => i.folder === old)) await arrange(item.id, item.theme, item.title, { folder })
+  await keepInside(state.inside.map((p) => (same(p[0], old) ? [folder, ...p.slice(1)] : p)))
+  for (const item of state.items.filter((i) => i.folder === old)) await follow(item, item.theme, { folder, ...insideOf(item) })
   return undefined
 }
 
 /** Only the user's own folders, and only once they are empty, so no file is ever lost with one. */
 export async function removeFolder(folder: string) {
-  if (!state.items.some((i) => i.folder === folder && i.files.length)) await keepFolders(state.folders.filter((f) => f !== folder))
+  if (state.items.some((i) => i.folder === folder && i.files.length)) return
+  await keepFolders(state.folders.filter((f) => f !== folder))
+  await keepInside(state.inside.filter((p) => !same(p[0], folder)))
 }
 
 export const setFolder = (id: string, folder: string) => {
@@ -832,16 +996,68 @@ export const setFolder = (id: string, folder: string) => {
   return item && arrange(id, themeIn(folder, item.theme), item.title, { folder, placed: true })
 }
 
+// ---- folders inside a theme
+
+const keepInside = async (made: At[]) => { set({ inside: made }); await db.put('misc', 'inside', made) }
+const inside = () => allInside(state.inside, state.items)
+/** For the screens, with what is on the phone as well. */
+export const insideAll = () => allInside(state.inside, everything())
+/** What stays with a file when only the name of its folder or theme changes. */
+const insideOf = ({ sub, kept }: Item) => ({ sub, kept })
+const canHold = (at: At) => at.length >= 2 && at.length < DEEPEST && !same(at[1], UNSORTED) && !same(at[1], FAVOURITES)
+/** Makes a folder in a theme, or in a folder of a theme. Returns what is wrong with the name, or undefined when it was made. */
+export async function addInside(at: At, name: string): Promise<string | undefined> {
+  const folder = safeName(name, 40)
+  if (!folder) return 'Type a name for the folder.'
+  if (!canHold(at)) return 'No folder can be made here.'
+  if (childrenOf(allInside(state.inside, everything()), at).some((p) => same(p[at.length], folder))) return `There is already a folder called ${folder} here.`
+  await keepInside([...state.inside, [...at, folder]])
+  // Files that are there already are not looked at again: that would use up the owner's Gemini limit, and they asked for it to be so.
+  if (state.keySaved) say(`New files that fit go into ${folder} by themselves. Older ones you can move there with Select.`)
+  return undefined
+}
+
+/** A file that cannot be moved, such as one deleted in the gallery, must not keep the others back. Its entry goes along. */
+const follow = (item: Item, theme: string, more: Partial<Item>) => arrange(item.id, theme, item.title, more).catch(() => change(item.id, { ...more, theme, sub: more.sub?.length ? more.sub : undefined }))
+export async function renameInside(at: At, name: string): Promise<string | undefined> {
+  const folder = safeName(name, 40)
+  const last = at.length - 1
+  if (!folder) return 'Type a name for the folder.'
+  if (folder === at[last]) return undefined
+  if (childrenOf(allInside(state.inside, everything()), at.slice(0, last)).some((p) => !sameAt(p, at) && same(p[last], folder))) return `There is already a folder called ${folder} here.`
+  const to = (p: At) => (isIn(at, p) ? [...at.slice(0, last), folder, ...p.slice(at.length)] : p)
+  // Kept in the list as well when only files made it appear, so that it does not go with the last one.
+  await keepInside([...state.inside.filter((p) => !sameAt(p, at)).map(to), to(at)])
+  for (const item of state.items.filter((i) => isIn(at, atOf(i)))) await follow(item, item.theme, { sub: to(atOf(item)).slice(2) })
+  return undefined
+}
+
+/** Files are never deleted with their folder: they move up to the one it was in. */
+export async function removeInside(at: At) {
+  await keepInside(state.inside.filter((p) => !isIn(at, p)))
+  for (const item of state.items.filter((i) => isIn(at, atOf(i)))) await follow(item, item.theme, { sub: at.slice(2, -1), kept: undefined })
+}
+
+/** The user puts a file into a folder inside its theme, or with none, takes it out. */
+export const setInside = (id: string, sub: string[]) => {
+  const item = itemOf(id)
+  return item && arrange(id, item.theme, item.title, { sub, kept: true, placed: true })
+}
+
 // ---- a backup that comes back
 
 /** Adds files that lie in the library folder again, with all that was known about them. */
-export async function takeBack(items: Item[], texts: Texts[], lists: { themes?: string[]; songThemes?: string[]; folders?: string[] }): Promise<number> {
+export async function takeBack(items: Item[], texts: Texts[], lists: { themes?: string[]; songThemes?: string[]; folders?: string[]; inside?: string[][] }): Promise<number> {
   const join = (now: string[], more: string[] = []) => [...now.filter((t) => t !== 'Other'), ...more.filter((t) => t !== 'Other' && !now.some((n) => same(n, t)))]
   await keepThemes([...join(state.themes, lists.themes), 'Other'], false)
   await keepThemes([...join(state.songThemes, lists.songThemes), 'Other'], true)
   await keepFolders(join(state.folders, lists.folders))
+  await keepInside([...state.inside, ...(lists.inside ?? []).filter((p) => !state.inside.some((q) => sameAt(p, q)))])
   const known = new Set(state.items.flatMap((i) => [i.id, ...i.files.map((f) => f.hash)]))
-  const back = items.filter((i) => !known.has(i.id) && !i.files.every((f) => known.has(f.hash)))
+  // They were read before they came into the backup. Without this Gemini would read them all once more, and the notes could change.
+  const back = items.filter((i) => !known.has(i.id) && !i.files.every((f) => known.has(f.hash))).map((i): Item => (i.status !== 'ready' ? i
+    // The phone calls every file ready, also one that still waits for its theme.
+    : i.theme === UNSORTED && !isSong(i) ? { ...i, status: 'unsorted' } : { ...i, read: i.read ?? READING, noted: i.noted ?? NOTED }))
   for (const t of texts) if (back.some((i) => i.id === t.id)) await db.put('texts', t.id, t)
   for (const i of back) await db.put('items', i.id, i)
   set({ items: [...state.items, ...back.map((i) => ({ ...i, pictured: undefined }))].sort((a, b) => b.added - a.added) })
@@ -897,7 +1113,8 @@ export async function renameTheme(old: string, name: string, songs = false): Pro
   const all = themesIn(songs)
   if (same(theme, UNSORTED) || same(theme, FAVOURITES) || all.some((t) => t !== old && same(t, theme))) return `There is already a theme called ${theme}.`
   await keepThemes(all.map((t) => (t === old ? theme : t)), songs)
-  for (const item of state.items.filter((i) => i.theme === old && isSong(i) === songs)) await arrange(item.id, theme, item.title)
+  await keepInside(state.inside.map((p) => (same(p[1], old) && (p[0] === SONGS) === songs ? [p[0], theme, ...p.slice(2)] : p)))
+  for (const item of state.items.filter((i) => i.theme === old && isSong(i) === songs)) await follow(item, theme, insideOf(item))
   return undefined
 }
 
@@ -905,7 +1122,8 @@ export async function renameTheme(old: string, name: string, songs = false): Pro
 export async function removeTheme(theme: string, songs = false) {
   if (theme === 'Other') return
   await keepThemes(themesIn(songs).filter((t) => t !== theme), songs)
-  for (const item of state.items.filter((i) => i.theme === theme && isSong(i) === songs)) await arrange(item.id, 'Other', item.title)
+  await keepInside(state.inside.filter((p) => !(same(p[1], theme) && (p[0] === SONGS) === songs)))
+  for (const item of state.items.filter((i) => i.theme === theme && isSong(i) === songs)) await follow(item, 'Other', { sub: undefined, kept: undefined })
 }
 
 export async function answerSuggestion(id: string, yes: boolean) {
@@ -926,7 +1144,8 @@ async function takeShared() {
   taking++
   try {
     const { shared } = await native.take()
-    for (const one of shared) await receive(one)
+    // The laptop waits for its answers, so they come before a long list.
+    for (const one of [...shared].sort((a, b) => Number(!!b.ask) - Number(!!a.ask))) await receive(one)
   } finally { taking-- }
 }
 let answerLaptop: ((ask: Ask) => Promise<void>) | undefined
@@ -966,13 +1185,15 @@ export async function start() {
   const [items, themes, folders, { saved }] = await Promise.all([db.all<Item>('items'), db.get<string[]>('misc', 'themes'), db.get<string[]>('misc', 'folders'), native.keySaved()])
   checks = (await db.get<Check[]>('misc', 'checks')) ?? []
   const moved = await db.get<Moved>('misc', 'moved')
+  const made = (await db.get<At[]>('misc', 'inside')) ?? []
   const songThemes = (await db.get<string[]>('misc', 'songThemes')) ?? FIRST_SONG_THEMES
   const lock = (await db.get<boolean>('misc', 'lock')) ?? false
   // Work that was cut off when the app closed starts again.
+  const marked = (await db.get<string>('misc', 'readAll')) === ONCE
   const items2 = (await lighten(items)).map((i): Item => (i.status === 'downloading' ? { ...i, status: i.files.length ? 'unsorted' : 'waiting', files: i.files } : i.status === 'sorting' ? { ...i, status: 'unsorted' } : i))
     // Left over from sorting everything again, which is no longer there. One file read again on request has no "read".
-    .map((i) => (i.again === '' && i.read !== undefined ? { ...i, again: undefined } : i))
-  set({ ready: true, items: items2.sort((a, b) => b.added - a.added), themes: themes ?? FIRST_THEMES, songThemes, lock, folders: folders ?? [], moved, keySaved: saved, model: await chosenModel() })
+    .map((i) => (!marked && i.again === '' && i.read !== undefined ? { ...i, again: undefined } : i))
+  set({ ready: true, items: items2.sort((a, b) => b.added - a.added), themes: themes ?? FIRST_THEMES, songThemes, lock, folders: folders ?? [], inside: made, moved, keySaved: saved, model: await chosenModel() })
   // Songs from Spotify links were in Audio, and the user's own files in several folders, before they had one of their own.
   const newHome = (i: Item) => (i.key.startsWith('spotify:') && i.folder === 'Audio' && !i.placed ? SONGS : OLD_FOLDERS.includes(i.folder) && !state.folders.includes(i.folder) ? FILES : undefined)
   for (const i of state.items) { const folder = newHome(i); if (folder) await arrange(i.id, i.theme, i.title, { folder }).catch(() => undefined) }
@@ -981,10 +1202,12 @@ export async function start() {
   native.addListener('wake', () => void sortAll().then(rest))
   pausedUntil = await limitedUntil()
   if (pausedUntil && inLine().length) set({ refresh: pausedUntil })
+  lists = (await db.get<typeof lists>('misc', 'lists')) ?? []
   await takeShared()
   // Waited for, and sorting first: with nothing under way, saving would report that all work is done, and the hidden page would close.
-  await addProjects().catch(() => undefined)
+  await addProjects().then(readAllOnce).catch(() => undefined)
   void sortAll()
+  void readLists()
   void fetchAll()
   if (inBackground) return
   if (onPhone) watchLock()

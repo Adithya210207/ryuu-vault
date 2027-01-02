@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { decide, dropThread, send, useChat } from '../lib/chat'
 import { useStore } from '../lib/store'
 import type { Message, Proposal } from '../lib/types'
-import { Card, Confirm, go, Top, useWide } from './bits'
+import { Card, Confirm, go, openedFrom, Top, useWide } from './bits'
 import { Icon } from './Icon'
 
 const EXAMPLES = ['Find the reel about lighting prompts', 'Which recipes have I saved?', 'What was the last thing I saved about AI?']
@@ -21,7 +21,7 @@ function Bubble({ message, thread }: { message: Message; thread: string }) {
   return (
     <li className={`bubble ${message.role}`}>
       <p>{message.text}</p>
-      {found.length > 0 && <ul className="found">{found.map((i) => <li key={i.id}><Card item={i} where /></li>)}</ul>}
+      {found.length > 0 && <ul className="found" onClick={openedFrom(found)}>{found.map((i) => <li key={i.id}><Card item={i} where /></li>)}</ul>}
       {message.proposals?.map((p, i) => <Wish key={i} wish={p} onAnswer={(yes) => void decide(thread, message.at, i, yes)} />)}
     </li>
   )

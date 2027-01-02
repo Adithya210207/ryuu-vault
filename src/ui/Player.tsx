@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
-import { current, jump, next, nextLoop, playSongs, previous, seek, setShuffle, setSleep, songName, stop, timeNow, toggle, usePlayer, type Loop } from '../lib/player'
+import { useEffect, useRef, useState } from 'react'
+import { before, current, jump, next, nextLoop, playSongs, previous, seek, setShuffle, setSleep, songName, stop, timeNow, toggle, usePlayer, type Loop } from '../lib/player'
 import { useEverything } from '../lib/store'
 import { PHONE, type Item } from '../lib/types'
 import { clock, Empty, itemHash, length, Picture, Star, Top } from './bits'
 import { Icon } from './Icon'
+import { useSwipe } from './swipe'
 
 const clockOf = (s: number) => length(Math.floor(s)) || '0:00'
 const LOOPS: Record<Loop, string> = { off: 'Loop is off', all: 'Looping all songs', one: 'Looping this song' }
@@ -89,9 +90,11 @@ export function SongList({ items, onPlay, children }: { items: Item[]; onPlay: (
 }
 
 export function Playing() {
-  const { songs } = usePlayer()
+  const { songs, index, loop, shuffle } = usePlayer()
   const { items } = useEverything()
   const item = current()
+  const song = useRef<HTMLDivElement>(null)
+  const page = useSwipe({ shown: item?.id ?? '', mouse: '.cover', moving: () => song.current, can: (by) => songs.length > 1 && (loop !== 'off' || shuffle || !!songs[index + by]), go: (by) => (by > 0 ? next() : before()) })
   if (!item) return <><Top title="Now playing" back /><Empty icon="music" title="Nothing is playing"><p>Open Audio or Spotify and tap a song.</p></Empty></>
   const all = new Map(items.map((i) => [i.id, i]))
   const list = songs.flatMap((id) => all.get(id) ?? [])
@@ -99,9 +102,9 @@ export function Playing() {
     <>
       <Top title="Now playing" back />
       <div className="playing">
-        <div className="playing-now">
-          <span className="cover"><Picture item={item} /></span>
-          <div className="playing-name"><h2><a href={itemHash(item.id)}>{songName(item)}</a></h2><p>{item.creator ?? `${item.folder} › ${item.theme}`}</p></div>
+        <div className="playing-now" ref={page}>
+          <div className="playing-song" ref={song}><span className="cover"><Picture item={item} /></span>
+          <div className="playing-name"><h2><a href={itemHash(item.id)}>{songName(item)}</a></h2><p>{item.creator ?? `${item.folder} › ${item.theme}`}</p></div></div>
           <Star item={item} />
           <Slider /><Buttons /><Sleep />
         </div>

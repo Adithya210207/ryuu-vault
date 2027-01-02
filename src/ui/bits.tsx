@@ -1,16 +1,28 @@
-import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { db } from '../lib/db'
+import { atOf } from '../lib/inside'
 import { native, onPhone, readClipboard } from '../lib/native'
 import { refresh } from '../lib/phone'
+import { opened } from '../lib/order'
 import { findLinks } from '../lib/sources'
 import { addOwn, closeMoved, save, say, setStarred, undoMoved, useProgress, useStore } from '../lib/store'
 import { onThePhone, type Item, type Kind } from '../lib/types'
 import { Icon, type IconName } from './Icon'
 
 export const go = (hash: string) => { location.hash = hash }
-export const folderHash = (folder: string, theme?: string) => `#/f/${encodeURIComponent(folder)}${theme ? `/${encodeURIComponent(theme)}` : ''}`
+export const folderHash = (...at: string[]) => `#/f/${at.map(encodeURIComponent).join('/')}`
+/** The way to a place in the library. The place itself is a link only where another page shows this. */
+export const Crumbs = ({ at, linked }: { at: string[]; linked?: boolean }) => (
+  <p className="crumbs">{!linked && <><a href="#/">Library</a> › </>}{at.map((name, n) => <span key={n}>{n > 0 && ' › '}{linked || n < at.length - 1 ? <a href={folderHash(...at.slice(0, n + 1))}>{name}</a> : name}</span>)}</p>
+)
 /** With `at`, a video or song opens at that second. */
 export const itemHash = (id: string, at?: number) => `#/i/${id}${at ? `/${Math.floor(at)}` : ''}`
+
+/** On a list of cards: remembers the list, so that the files in it can be swiped through once one is open. */
+export const openedFrom = (list: Item[]) => (e: MouseEvent) => {
+  const card = (e.target as Element).closest<HTMLAnchorElement>('a.card')
+  if (card) opened(list.map((i) => i.id), card.hash.split('/')[2])
+}
 
 const query = matchMedia('(min-width: 900px)')
 export const useWide = () => useSyncExternalStore((l) => { query.addEventListener('change', l); return () => query.removeEventListener('change', l) }, () => query.matches)
@@ -91,7 +103,7 @@ export const Card = memo(function Card({ item, where, picked, onPick }: { item: 
     {picked !== undefined && <span className="tick">{picked && <Icon name="check" size={16} />}</span>}
     <span className="card-text">
       <b>{item.title}</b>
-      {item.masked ? <small>Tap to open it</small> : now ? <small className={item.status === 'failed' ? 'bad' : 'now'}>{now}</small> : <small>{where ? `${item.folder} › ${item.theme}` : item.summary}</small>}
+      {item.masked ? <small>Tap to open it</small> : now ? <small className={item.status === 'failed' ? 'bad' : 'now'}>{now}</small> : <small>{where ? atOf(item).join(' › ') : item.summary}</small>}
     </span></>
   return onPick ? <button className="card" aria-pressed={!!picked} onClick={onPick}>{inside}</button> : <a className="card" href={itemHash(item.id)}>{inside}</a>
 })
@@ -179,7 +191,7 @@ function Refresh() {
 
 export const Top = ({ title, note, back, children }: { title: string; note?: string; back?: boolean; children?: ReactNode }) => (
   <header className="top">{back && <button className="icon-btn" aria-label="Back" onClick={() => (history.length > 1 ? history.back() : go('#/'))}><Icon name="back" /></button>}
-    <div className="top-text"><h1>{title}</h1>{note && <p>{note}</p>}</div>{children}{!onPhone && <Refresh />}</header>
+    <div className="top-text"><h1 className={title.length > 14 ? 'long' : undefined}>{title}</h1>{note && <p>{note}</p>}</div>{children}{!onPhone && <Refresh />}</header>
 )
 
 /** A folder with its newest files looking out over the front. Files without a picture show as paper. */
@@ -207,7 +219,7 @@ export function NameForm({ first = '', action, label, onSave, onClose }: { first
   const [problem, setProblem] = useState('')
   return (
     <form className="name-form" onSubmit={(e) => { e.preventDefault(); void onSave(name).then((p) => { if (p) setProblem(p); else onClose(name) }) }}>
-      <div className="row"><input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={label} aria-label={label} maxLength={40} autoFocus />
+      <div className="row"><input className="field" value={name} data-typed={name !== first || undefined} onChange={(e) => setName(e.target.value)} placeholder={label} aria-label={label} maxLength={40} autoFocus />
         <button className="pill solid" disabled={!name.trim()}>{action}</button><button type="button" className="pill" onClick={() => onClose()}>Cancel</button></div>
       {problem && <p className="bad" role="alert">{problem}</p>}
     </form>

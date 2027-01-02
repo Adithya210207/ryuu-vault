@@ -63,10 +63,31 @@ export function theOne(name: string, repos: Repo[]): Repo | undefined {
   return first && first.stargazers_count >= 100 && first.stargazers_count >= 5 * (second?.stargazers_count ?? 0) ? first : undefined
 }
 
+/** Too many questions, or GitHub itself is down. Any other refusal is about this one name, and must not stop what comes after it. */
+const off = (res: Response) => res.status === 403 || res.status === 429 || res.status >= 500
 const json = async (path: string) => {
   const res = await fetch(`https://api.github.com/${path}`, { headers: { Accept: 'application/vnd.github+json' } })
-  if (!res.ok) throw new Error(String(res.status))
-  return res.json() as Promise<unknown>
+  if (off(res)) throw new Error(String(res.status))
+  return res.ok ? res.json() as Promise<unknown> : undefined
+}
+/** Whether what GitHub says makes a project a skill: 'sure' when it is called one, 'maybe' when it is only about agents. Servers, plugins and whole platforms are tools. */
+export function skillBy({ full_name, description, topics = [] }: Pick<Repo, 'full_name' | 'description' | 'topics'>): 'sure' | 'maybe' | 'no' {
+  const said = `${description ?? ''} ${topics.join(' ')}`
+  if (/skills?$/i.test(full_name) || /\b(agent|ai|claude([- ]code)?|codex|cursor)[- ]skills?\b/i.test(said)) return 'sure'
+  if (/\bmcp\b|model[- ]context[- ]protocol|\bplug-?ins?\b|\b(framework|low-code|no-code|platform)\b/i.test(`${full_name} ${said}`)) return 'no'
+  return /\b(ai[- ]agents?|agentic|coding[- ]agents?|claude[- ]code|codex)\b/i.test(said) ? 'maybe' : 'no'
+}
+/** The same for a project by its name. Asks GitHub once a month; throws when it cannot be asked now. */
+export async function forAssistants(repo: string): Promise<'sure' | 'maybe' | 'no'> {
+  type Checked = Record<string, { is: 'sure' | 'maybe' | 'no'; at: number }>
+  const key = repo.toLowerCase()
+  const old = ((await db.get<Checked>('misc', 'assistants')) ?? {})[key]
+  if (old && Date.now() - old.at < MONTH) return old.is
+  const res = await fetch(`https://api.github.com/repos/${repo}`, { headers: { Accept: 'application/vnd.github+json' } })
+  if (off(res)) throw new Error(String(res.status))
+  const is = res.ok ? skillBy((await res.json()) as Repo) : 'no'
+  await db.put('misc', 'assistants', { ...((await db.get<Checked>('misc', 'assistants')) ?? {}), [key]: { is, at: Date.now() } })
+  return is
 }
 /** The link of a skill that a file only names. Throws when GitHub cannot be asked now. */
 export async function findProject(name: string): Promise<string | undefined> {
@@ -79,11 +100,11 @@ export async function findProject(name: string): Promise<string | undefined> {
   const shelf = await db.get<{ names: string[]; at: number }>('misc', 'shelf')
   let names = shelf?.names
   if (!shelf || Date.now() - shelf.at > MONTH) {
-    names = ((await json('repos/anthropics/skills/contents/skills')) as { name: string; type: string }[]).filter((f) => f.type === 'dir').map((f) => f.name)
+    names = (((await json('repos/anthropics/skills/contents/skills')) ?? []) as { name: string; type: string }[]).filter((f) => f.type === 'dir').map((f) => f.name)
     await db.put('misc', 'shelf', { names, at: Date.now() })
   }
   const folder = names!.find((n) => bare(n) === key)
-  const one = folder ? undefined : theOne(name, ((await json(`search/repositories?q=${encodeURIComponent(`${name} in:name`)}&sort=stars&per_page=20`)) as { items: Repo[] }).items)
+  const one = folder ? undefined : theOne(name, ((await json(`search/repositories?q=${encodeURIComponent(`${name} in:name`)}&sort=stars&per_page=20`)) as { items?: Repo[] } | undefined)?.items ?? [])
   const link = folder ? `https://github.com/anthropics/skills/tree/main/skills/${folder}` : one && `https://github.com/${one.full_name}`
   await db.put('misc', 'projects', { ...((await db.get<Found>('misc', 'projects')) ?? {}), [key]: { link, at: Date.now() } })
   return link

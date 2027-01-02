@@ -12,14 +12,16 @@ import { PHONE, type Item, type Texts } from './types'
 
 // ---- on the phone
 
+/** Gemini's whole answer stays on the phone: nothing on the laptop needs it, and it would only make the backup big. */
+const shortTexts = async (id: string) => { const t = await db.get<Texts>('texts', id); return t && { ...t, raw: undefined } }
 type Card = { item: Item; texts?: Texts; thumb?: string }
 /** Locked files stay on the phone altogether: a laptop cannot ask for the fingerprint. */
 const shown = (i: Item) => i.files.length > 0 && !(i.private && getState().lock)
 const stampOf = (i: Item) => i.changed ?? i.added
 
 /** Only what the laptop shows. Where a file is kept on the phone stays on the phone. */
-const light = ({ id, key, url, folder, theme, kind, title, creator, seconds, summary, tags, notes, files, pictured, private: hidden, starred, added, ...i }: Item): Item => ({
-  id, key, url, folder, theme, kind, title, creator, seconds, summary, tags, notes, pictured, private: hidden, starred, added, status: 'ready', changed: i.changed ?? added,
+const light = ({ id, key, url, folder, theme, sub, kept, kind, title, creator, seconds, summary, tags, notes, files, pictured, private: hidden, starred, added, check, named, placed, given, dropped, read, noted, ...i }: Item): Item => ({
+  id, key, url, folder, theme, sub, kept, kind, title, creator, seconds, summary, tags, notes, pictured, private: hidden, starred, added, check, named, placed, given, dropped, read, noted, status: 'ready', changed: i.changed ?? added,
   files: files.map((f, n) => ({ ...f, path: `${PHONE}${id}/${n}`, ending: /\.([a-z0-9]{1,8})$/i.exec(f.path)?.[1] })),
 })
 
@@ -28,15 +30,15 @@ export async function answerTo(ask: Ask): Promise<unknown> {
   if (ask.what === 'index') return items.filter(shown).map((i) => [i.id, stampOf(i)])
   if (ask.what === 'library') {
     await albumsReady()
-    const { themes, songThemes, folders } = getState()
-    return { themes, songThemes, folders, albums: getAlbums() }
+    const { themes, songThemes, folders, inside } = getState()
+    return { themes, songThemes, folders, inside, albums: getAlbums() }
   }
   if (ask.what === 'file') {
     const file = items.find((i) => i.id === ask.ids?.[0] && shown(i))?.files[ask.n ?? 0]
     return file ? { path: file.path, mime: file.mime } : {}
   }
   return Promise.all((ask.ids ?? []).slice(0, BATCH).flatMap((id) => items.find((i) => i.id === id && shown(i)) ?? [])
-    .map(async (i): Promise<Card> => ({ item: light(i), texts: await db.get<Texts>('texts', i.id), thumb: await db.get<string>('thumbs', i.id) })))
+    .map(async (i): Promise<Card> => ({ item: light(i), texts: await shortTexts(i.id), thumb: await db.get<string>('thumbs', i.id) })))
 }
 whenAsked(async (ask) => native.answer({ id: ask.id, body: JSON.stringify(await answerTo(ask).catch(() => ({}))) }))
 
@@ -134,7 +136,7 @@ export async function runBackup() {
       const id = `${i.id}/${n}`
       const mine = places[id]
       const end = f.ending ?? ENDINGS[f.mime] ?? f.mime.split('/')[1] ?? 'bin'
-      const to = placeFor(i.folder, i.theme, safeName(i.title) || 'File', end, (p) => p.toLowerCase() !== mine?.toLowerCase() && used.has(p.toLowerCase()), i.files.length > 1 ? n + 1 : undefined)
+      const to = placeFor(i.folder, i.theme, safeName(i.title) || 'File', end, (p) => p.toLowerCase() !== mine?.toLowerCase() && used.has(p.toLowerCase()), i.files.length > 1 ? n + 1 : undefined, i.sub)
       used.add(to.toLowerCase())
       return { id, item: i, to, old: mine, size: f.size, from: f.path }
     })).filter((j) => j.to !== j.old)
@@ -161,7 +163,7 @@ export async function runBackup() {
     const all = [...now, ...kept.filter((i) => !here.has(i.id))]
     const print = JSON.stringify(all)
     if (jobs.length || print !== JSON.stringify(kept)) {
-      const texts = (await Promise.all(all.map((i) => db.get<Texts>('texts', i.id)))).filter(Boolean)
+      const texts = (await Promise.all(all.map((i) => shortTexts(i.id)))).filter(Boolean)
       const more = JSON.parse((await native.phoneAsk({ what: 'library' })).body) as object
       await native.backupLibrary({ data: JSON.stringify({ ryuu: 1, made: Date.now(), items: all, texts, ...more }) })
       await keepBackup({ kept: all })
@@ -206,7 +208,7 @@ export async function startPhone() {
 
 // ---- bringing a backup back
 
-type Saved = { ryuu: number; items: Item[]; texts: Texts[]; themes?: string[]; songThemes?: string[]; folders?: string[]; albums?: Album[] }
+type Saved = { ryuu: number; items: Item[]; texts: Texts[]; themes?: string[]; songThemes?: string[]; folders?: string[]; inside?: string[][]; albums?: Album[] }
 /** Reads the list that lies next to the files of a backup, after the user has copied both into the Ryuu folder. Gives how many files came back. */
 export async function restore(): Promise<number> {
   let saved: Saved

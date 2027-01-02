@@ -26,6 +26,8 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
   win.once('ready-to-show', () => win.show())
+  // A long list may still be read in a window nobody sees. It would keep Ryuu running.
+  win.on('closed', () => { for (const w of BrowserWindow.getAllWindows()) if (w !== win && !w.isDestroyed()) w.destroy() })
   // Links open in the normal browser; the app window only ever shows the app.
   win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' } })
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://ryuu/')) { e.preventDefault(); openOutside(url) } })
@@ -35,7 +37,7 @@ function createWindow() {
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
+  app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus() } })
   app.on('window-all-closed', () => app.quit())
   ipcMain.handle('ryuu', async (event, name, options) => {
     if (!event.senderFrame?.url.startsWith('app://ryuu/') || !Object.hasOwn(calls, name)) return { error: 'Not allowed' }
